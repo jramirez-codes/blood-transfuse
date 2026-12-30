@@ -26,7 +26,7 @@ priv fn report_up_to_date(report: Report) -> str {
 }
 
 priv fn report_unchanged(report: Report) -> str {
-    let .Some(repeated) = report.repeated.clone() else { return "Nothing was run." }
+    let .Some(repeated) = report.repeated else { return "Nothing was run." }
     let upgrade = "the upgrade from Blood ${report.from} to ${report.to}"
     if repeated.closed {
         return "Nothing was run: pull request #${repeated.pull} for $upgrade was closed without merging it. Reopen it, or delete the branch $BOT_BRANCH to get a new one."

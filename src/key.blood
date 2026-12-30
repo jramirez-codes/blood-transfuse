@@ -4,9 +4,9 @@ const KEY_START: str = "<!-- blood-transfuse-key "
 
 /// Names everything that decides what an upgrade gives, so two runs with the same key would do the same.
 /// `commit` is the one that is upgraded and `project` its folder there, `.` for the root.
-pub fn run_key(commit: str, from: str, to: str, project: str, verify: Vec<VerifyCommand>) -> str {
+pub fn run_key(commit: str, upgrade: Upgrade, project: str, verify: Vec<VerifyCommand>) -> str {
     // As JSON, so that no two lists of texts look the same.
-    let parts: Vec<str> = [version_line(), commit.clone(), from.clone(), to.clone(), project.clone()]
+    let parts: Vec<str> = [version_line(), commit.clone(), upgrade.from.clone(), upgrade.to.clone(), project.clone()]
     for command in verify { parts.push(command.line.clone()) }
     let text = std.json.encode(parts)
     std.text.to_hex(std.crypto.sha256(text).to_vec())

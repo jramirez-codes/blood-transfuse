@@ -366,7 +366,8 @@ priv fn upgrade_in(work: str, options: Options, checkout: Checkout, out: str) ->
     for f in verify_after { report.commands.push(command_report(f)) }
     report.status = status_of(report.commands, report.failures, report.pin_held, report.manual_work.len(), report.advice.len())
     if deps.judged && all_judged(report) {
-        report.key = run_key(base.commit, report.from, report.to, report.project, options.verify)
+        let upgrade = Upgrade { from: report.from.clone(), to: report.to.clone() }
+        report.key = run_key(base.commit, upgrade, report.project, options.verify)
     }
     write_results(out, changes.patch, report)?
     report

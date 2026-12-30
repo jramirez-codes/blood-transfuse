@@ -42,7 +42,7 @@ pub enum Status {
 }
 
 /// The pull request with the upgrade that a run would only repeat.
-@derive(Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json)
 pub struct Repeated {
     pub pull: u64
     /// A person closed it to refuse the upgrade.

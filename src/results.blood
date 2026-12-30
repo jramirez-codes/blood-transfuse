@@ -123,7 +123,7 @@ pub fn parse_report(text: str) -> Report fails { EngineError } {
             from: report.from.clone(),
             to: report.to.clone(),
             project: report.project.clone(),
-            repeated: report.repeated.clone(),
+            repeated: report.repeated,
         }
         if report_json(bare) != text { fail results_unusable("it says unchanged, but lists work") }
     } else if report.status == .UpToDate {
