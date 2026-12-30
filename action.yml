@@ -26,6 +26,9 @@ outputs:
   results:
     description: Folder with the results
     value: ${{ steps.run.outputs.results }}
+  status:
+    description: up_to_date, clean, clean_with_advice or needs_work, or empty when it is not known
+    value: ${{ steps.run.outputs.status }}
 runs:
   using: composite
   steps:
@@ -74,5 +77,16 @@ runs:
       run: |
         set -euo pipefail
         OUT="$RUNNER_TEMP/blood-transfuse-results"
-        "$PROGRAM" --timeout "$TIMEOUT" --out "$OUT" ${FROM:+"--from=$FROM"} ${TO:+"--to=$TO"} ${VERIFY:+"--verify=$VERIFY"} -- "$PROJECT"
+        said=$("$PROGRAM" --timeout "$TIMEOUT" --out "$OUT" ${FROM:+"--from=$FROM"} ${TO:+"--to=$TO"} ${VERIFY:+"--verify=$VERIFY"} -- "$PROJECT")
+        printf '%s\n' "$said"
         echo "results=$OUT" >> "$GITHUB_OUTPUT"
+        # The program's last line. Anything but these words is dropped, and without a status the publish job runs
+        case "${said##*$'\n'}" in
+          "status: up_to_date") echo "status=up_to_date" >> "$GITHUB_OUTPUT" ;;
+          "status: clean") echo "status=clean" >> "$GITHUB_OUTPUT" ;;
+          "status: clean_with_advice") echo "status=clean_with_advice" >> "$GITHUB_OUTPUT" ;;
+          "status: needs_work") echo "status=needs_work" >> "$GITHUB_OUTPUT" ;;
+        esac
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat -- "$OUT/pr_body.md" >> "$GITHUB_STEP_SUMMARY" || echo "::warning::could not show the results on the run's page"
+        fi
