@@ -43,3 +43,15 @@ test "a timeout stops the whole process group and keeps the output" {
         assert gone
     }
 }
+
+test "without its own way, a layer runs all requests in order through its run" {
+    provide { std.sys.Host, Runner.Live, Runner.NoNetwork } {
+        let curl = Request { argv: ["curl"], cwd: "/", timeout_s: 20 }
+        let all = Runner.run_all([sh("printf a", 20), move curl, sh("printf b; exit 4", 20)], 3)
+        assert all.len() == 3
+        assert std.text.from_utf8(all[0].stdout)? == "a"
+        assert std.text.from_utf8(all[1].stdout)?.starts_with("https://")
+        assert std.text.from_utf8(all[2].stdout)? == "b"
+        assert all[2].outcome == .Exited(4)
+    }
+}

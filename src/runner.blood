@@ -12,6 +12,13 @@ pub struct Request {
 /// Runs programs. Never fails: a program that could not run is a result too.
 pub service Runner {
     fn run(request: Request) -> Ran;
+    /// Runs every request, at most `width` of them at once, and gives the results in the order of
+    /// `requests`. A layer that doesn't say how runs them one after the other.
+    fn run_all(requests: Vec<Request>, width: u64) -> Vec<Ran> {
+        let all: Vec<Ran> = []
+        for request in requests { all.push(Runner.run(request)) }
+        all
+    }
 }
 
 const NS_PER_SECOND: u64 = 1_000_000_000
