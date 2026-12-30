@@ -57,6 +57,8 @@ Action only downloads its prebuilt binary and runs it.
    `needs_work`. The `notes` of `blood rewrite` are advice: grouped by symbol and message, and never a reason for
    `needs_work`. `blocked*`, `skipped*`, `deferred`, a held pin, files left out of the patch, refused dependency
    entries and anything unclear are manual work, and mean `needs_work`. With advice it is never plain `clean`.
+   The PR body shows how long commands took, from `duration_ms`, and links the release notes, built only from parsed versions.
+   Times differ in every run, so a changed time alone is never news: `publish` decides by the commit and the marker, not the text.
 
 ## Facts about Blood (0.0.26)
 - Set `BLOOD_TOOLCHAIN=local` and `BLOOD_TOOLCHAIN_AUTO=0`, so the compiler that was started is

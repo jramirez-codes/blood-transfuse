@@ -50,8 +50,8 @@ We tried it on eight public projects, going from Blood 0.0.21–0.0.25 to 0.0.26
   two still failed, in part because some packages need powers, which the bot never grants.
 
 So the first pull request will probably be a draft. It shows the checks and tests before and after, the new failures and
-what is left to do by hand. Read all of its changes before you merge, also when everything passes: it knows only what the
-compiler and your tests say.
+what is left to do by hand, and links the release notes and Blood's upgrade guide. Read all of its changes before you merge,
+also when everything passes: it knows only what the compiler and your tests say.
 
 **Advice is not unfinished work.** `blood rewrite` also notes what changed in the new version where your project may use it.
 Most of these notes need no change, so they don't make the pull request a draft. When check and tests pass and there is
@@ -78,7 +78,8 @@ Your project needs a `toolchain:` pin in `package.blood` or `workspace.blood`, s
 
 When there is a newer Blood version, it pushes the branch `blood-transfuse/upgrade` and opens one pull request, or updates
 the open one. The pull request is a draft while something needs work. The full results are in the run's artifacts. As long as
-neither the upgrade, its result nor your default branch changes, it leaves the pull request as you left it.
+neither the upgrade, its result nor your default branch changes, it leaves the pull request as you left it. The times in it are
+then those of the run that wrote it.
 
 - **To refuse an upgrade**, close its pull request and keep the branch. The next Blood version gets a new pull request.
 - **To get a new pull request** for the same version, delete the branch `blood-transfuse/upgrade`. The next run starts over.
@@ -172,6 +173,8 @@ get the time of one command. That is at most 10 times `timeout`, or 150 minutes 
 `blood pkg fetch`, so it adds nothing. Each `verify` command runs twice, so it adds up to 2 times `timeout`, or 30 minutes by
 default: with two of them, set `timeout-minutes: 220`. With a higher `timeout`, also raise `timeout-minutes`: a job that GitHub stops
 leaves no report.
+
+To choose a `timeout`, see how long each command took in the pull request, or `duration_ms` in `report.json`.
 
 ### Limits
 
