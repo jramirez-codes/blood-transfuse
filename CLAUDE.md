@@ -59,6 +59,10 @@ Action only downloads its prebuilt binary and runs it.
    entries and anything unclear are manual work, and mean `needs_work`. With advice it is never plain `clean`.
    The PR body shows how long commands took, from `duration_ms`, and links the release notes, built only from parsed versions.
    Times differ in every run, so a changed time alone is never news: `publish` decides by the commit and the marker, not the text.
+7. The program's last line on stdout is `status: ` and the status. `action.yml` passes on only the words that it lists, as its
+   output `status`, and appends `pr_body.md` to the run's page. The workflows skip `publish` for `up_to_date`; without a status it
+   runs. A new status goes in `Status`, `status_word` and `status_text`, the list in `action.yml`, and, when there is nothing to
+   publish, the `if` of both workflows.
 
 ## Facts about Blood (0.0.26)
 - Set `BLOOD_TOOLCHAIN=local` and `BLOOD_TOOLCHAIN_AUTO=0`, so the compiler that was started is

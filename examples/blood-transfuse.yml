@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 160
     permissions:
       contents: read
+    outputs:
+      status: ${{ steps.engine.outputs.status }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,6 +42,8 @@ jobs:
   # Never run project code in this job: it can write to the repository
   publish:
     needs: upgrade
+    # Nothing to publish. Without a status it runs, and checks the results itself
+    if: needs.upgrade.outputs.status != 'up_to_date'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
