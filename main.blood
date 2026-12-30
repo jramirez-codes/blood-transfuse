@@ -4,14 +4,25 @@ pub fn version_line() -> str {
     "blood-transfuse 0.3.1\n"
 }
 
-priv fn status_line(status: Status, out: str) -> str {
+/// `status` as in report.json. `action.yml` passes on only the words that it lists itself.
+priv fn status_word(status: Status) -> str {
+    match status {
+        .UpToDate => "up_to_date",
+        .Clean => "clean",
+        .CleanWithAdvice => "clean_with_advice",
+        .NeedsWork => "needs_work",
+    }
+}
+
+/// What a finished run prints. The last line is for `action.yml`, which reads the status from it.
+priv fn status_text(status: Status, out: str) -> str {
     let what = match status {
         .UpToDate => "up to date, nothing to do",
         .Clean => "clean: no problems with the new compiler",
         .CleanWithAdvice => "clean, with advice to read: no problems with the new compiler, but see the report",
         .NeedsWork => "needs work: see the report",
     }
-    "$what. Results are in $out\n"
+    "$what. Results are in $out\nstatus: ${status_word(status)}\n"
 }
 
 /// The program after its arguments are known. Returns the exit status.
@@ -22,7 +33,7 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { Runner, std.sys.Fs, std.sys.Env, st
             .ShowVersion => std.sys.Stdio.write_out(version_line())?,
             .Run(options) => {
                 let report = run_upgrade(options)?
-                std.sys.Stdio.write_out(status_line(report.status, options.out))?
+                std.sys.Stdio.write_out(status_text(report.status, options.out))?
             }
             .Publish(options) => {
                 let said = run_publish(options)?
