@@ -276,12 +276,16 @@ test "report: a clean upgrade has no lists" {
         [
             "Upgrades Blood from 0.0.25 to 0.0.26.",
             "",
+            "Read the [release notes of Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and the [upgrade guide](https://github.com/anomalyco/blood/blob/HEAD/docs/guide/upgrading.md).",
+            "",
             "The project checks and its tests pass with the new compiler.",
             "",
             "| | Before | After |",
             "|---|---|---|",
-            "| blood check | passed | passed |",
-            "| blood test | passed | passed |",
+            "| blood check | passed, under 1 s | passed, under 1 s |",
+            "| blood test | passed, under 1 s | passed, under 1 s |",
+            "",
+            "Upgrade steps: blood lint --fix under 1 s.",
             "",
             "Everything else is in report.json. Written by blood-transfuse; please review it like any other change.",
         ],
@@ -305,7 +309,7 @@ test "report: advice is said near the top, and that checks and tests pass" {
     report.advice.push(Advice { message: "once", count: 1, places: [places[0].clone()] })
     report.advice.push(Advice { message: "nowhere", count: 3 })
     let body = pr_body(report)
-    assert body.starts_with("Upgrades Blood from 0.0.25 to 0.0.26.\n\nThe project checks and its tests pass with the new compiler. **There is advice to read before merging**, because behaviour can change without a failing test.\n\n")
+    assert body.starts_with("Upgrades Blood from 0.0.25 to 0.0.26.\n\nRead the [release notes of Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and the [upgrade guide](https://github.com/anomalyco/blood/blob/HEAD/docs/guide/upgrading.md).\n\nThe project checks and its tests pass with the new compiler. **There is advice to read before merging**, because behaviour can change without a failing test.\n\n")
     assert body.contains("### Advice to read (4)\n\n")
     assert body.contains("```text\nstd.x: now fails\n  1672 times, such as a.blood:1:2, a.blood:2:2, a.blood:3:2\ntwice\n  2 times, a.blood:1:2, a.blood:2:2\nonce\n  a.blood:1:2\nnowhere\n  3 times\n```")
     assert !body.contains("needs work") && !body.contains("Left to do by hand") && !body.contains("did not fit")
@@ -340,8 +344,9 @@ test "report: needs work shows every section in order" {
     for part in [
         "Upgrades Blood from 0.0.25 to 0.0.26.",
         "**This needs work before merging.**",
-        "| blood check | passed | not run |",
-        "| blood test | not run | failed (exit 1) |",
+        "| blood check | passed, under 1 s | not run |",
+        "| blood test | not run | failed (exit 1), under 1 s |",
+        "Upgrade steps: blood pkg update under 1 s.",
         "### No baseline\n\nThere is no usable result from Blood 0.0.25",
         "### The pin is not on 0.0.26",
         "### Dependency entries added (1)\n\nThe new compiler refuses",
@@ -372,13 +377,13 @@ test "report: unknown parts of manual work are left out" {
 
 test "report: table cells come from the outcome and exit code" {
     let cases: Vec<(str, Option<u64>, str, str)> = [
-        ("exited", .Some(0), "", "passed"),
-        ("exited", .Some(1), "no tests", "failed (exit 1)"),
-        ("exited", .Some(2), "no tests", "no tests"),
-        ("exited", .Some(2), "other", "failed (exit 2)"),
+        ("exited", .Some(0), "", "passed, under 1 s"),
+        ("exited", .Some(1), "no tests", "failed (exit 1), under 1 s"),
+        ("exited", .Some(2), "no tests", "no tests, under 1 s"),
+        ("exited", .Some(2), "other", "failed (exit 2), under 1 s"),
         ("exited", .None, "", "could not run"),
-        ("timed_out", .None, "", "timed out"),
-        ("signalled", .None, "", "stopped by a signal"),
+        ("timed_out", .None, "", "timed out, under 1 s"),
+        ("signalled", .None, "", "stopped by a signal, under 1 s"),
         ("could_not_run", .None, "", "could not run"),
         ("@octocat", .Some(0), "", "could not run"),
     ]
@@ -389,7 +394,7 @@ test "report: table cells come from the outcome and exit code" {
     }
     let report = report_sample(.NeedsWork)
     report.commands.push(report_command(.After, "check", "exited", .Some(2), "no tests"))
-    assert pr_body(report).contains("| blood check | not run | failed (exit 2) |")
+    assert pr_body(report).contains("| blood check | not run | failed (exit 2), under 1 s |")
 }
 
 test "report: lists stop at 20 entries" {
@@ -510,8 +515,8 @@ test "report: a clean report shows the project's own commands" {
         ("python3 tools/probe.py", "exited", .Some(0), "probe output"), ("make smoke", "exited", .Some(0), ""),
     ]
     let body = pr_body(report_verified(.Clean, runs, runs))
-    let section = "### The project's own commands (2)\n\nRun in this order after blood check and blood test, before and after the upgrade. After one that does not pass, the rest are not run.\n\n```text\npython3 tools/probe.py\n  before: passed, after: passed\nmake smoke\n  before: passed, after: passed\n```"
-    assert body.contains("|---|---|---|\n| blood check | passed | passed |\n| blood test | passed | passed |\n\n$section")
+    let section = "### The project's own commands (2)\n\nRun in this order after blood check and blood test, before and after the upgrade. After one that does not pass, the rest are not run.\n\n```text\npython3 tools/probe.py\n  before: passed (under 1 s), after: passed (under 1 s)\nmake smoke\n  before: passed (under 1 s), after: passed (under 1 s)\n```"
+    assert body.contains("|---|---|---|\n| blood check | passed, under 1 s | passed, under 1 s |\n| blood test | passed, under 1 s | passed, under 1 s |\n\n$section")
     assert body.contains("The project checks and its tests pass with the new compiler. The project's own commands pass too.")
     let outside = report_check_outside(body)
     assert !outside.contains("probe") && !outside.contains("make smoke")
@@ -530,7 +535,7 @@ test "report: how each of the project's own commands ended" {
     ]
     let body = pr_body(report_verified(.NeedsWork, before, after))
     assert body.contains(
-        "```text\na\n  before: timed out, after: failed (exit 2)\nb\n  before: not run, after: stopped by a signal\nc\n  before: could not run, after: not run\nd\n  before: failed (exit 3), after: not run\n```",
+        "```text\na\n  before: timed out (under 1 s), after: failed (exit 2) (under 1 s)\nb\n  before: not run, after: stopped by a signal (under 1 s)\nc\n  before: could not run, after: not run\nd\n  before: failed (exit 3) (under 1 s), after: not run\n```",
     )
     assert !body.contains("The project's own commands pass too.")
 }
@@ -539,7 +544,7 @@ test "report: a line given twice shows the result of each run" {
     let before: Vec<(str, str, Option<u64>, str)> = [("make", "exited", .Some(0), ""), ("make", "exited", .Some(1), "")]
     let after: Vec<(str, str, Option<u64>, str)> = [("make", "exited", .Some(4), ""), ("make", "exited", .Some(0), "")]
     let body = pr_body(report_verified(.NeedsWork, before, after))
-    assert body.contains("make\n  before: passed, after: failed (exit 4)\nmake\n  before: failed (exit 1), after: passed\n```")
+    assert body.contains("make\n  before: passed (under 1 s), after: failed (exit 4) (under 1 s)\nmake\n  before: failed (exit 1) (under 1 s), after: passed (under 1 s)\n```")
 }
 
 test "report: hostile text of the project's own commands stays inside the fences" {
@@ -567,7 +572,7 @@ test "report: the project's own commands stop at 20" {
     }
     let body = pr_body(report_verified(.Clean, runs, runs))
     assert body.contains("### The project's own commands (25)")
-    assert body.contains("run19\n  before: passed, after: passed\nand 5 more in report.json\n```")
+    assert body.contains("run19\n  before: passed (under 1 s), after: passed (under 1 s)\nand 5 more in report.json\n```")
     assert !body.contains("run20")
 }
 
@@ -587,4 +592,148 @@ test "report: without own commands nothing is said about them" {
         let body = pr_body(report_verified(status, [], []))
         assert !body.contains("verify") && !body.contains("own commands")
     }
+}
+
+test "report: a time is in whole seconds, rounded up" {
+    let cases: Vec<(u64, str)> = [
+        (0, "under 1 s"),
+        (999, "under 1 s"),
+        (1000, "1 s"),
+        (1001, "2 s"),
+        (47000, "47 s"),
+        (59000, "59 s"),
+        (59001, "1 min"),
+        (60000, "1 min"),
+        (200000, "3 min 20 s"),
+        (3599001, "1 h"),
+        (3600000, "1 h"),
+        (3600001, "1 h 1 min"),
+        (3900000, "1 h 5 min"),
+        (7200000, "2 h"),
+        (360000000, "100 h"),
+        (360000001, "over 100 h"),
+        (std.u64.MAX, "over 100 h"),
+    ]
+    for (ms, text) in cases {
+        assert report_duration(ms) == text
+    }
+}
+
+test "report: a command that did not run has no time" {
+    let cases = [
+        report_command(.After, "test", "could_not_run", .None, ""),
+        report_command(.After, "test", "@octocat", .Some(0), ""),
+        report_command(.After, "test", "exited", .None, ""),
+        report_command(.After, "verify: make", "could_not_run", .None, VERIFY_SKIPPED),
+    ]
+    for c in cases {
+        let run = c.clone()
+        run.duration_ms = 200000
+        assert report_time(run) == .None
+        let report = report_sample(.NeedsWork)
+        report.commands.push(move run)
+        assert !pr_body(report).contains("3 min")
+    }
+    let missing = pr_body(report_sample(.NeedsWork))
+    assert missing.contains("| blood check | not run | not run |\n| blood test | not run | not run |")
+    for outcome in ["timed_out", "signalled"] {
+        let c = report_command(.After, "test", outcome, .None, "")
+        c.duration_ms = 200000
+        assert report_time(c) == .Some("3 min 20 s")
+    }
+}
+
+test "report: a timed run without tests still claims no passing tests" {
+    let report = report_sample(.Clean)
+    let c = report_command(.After, "test", "exited", .Some(2), "no tests")
+    c.duration_ms = 47000
+    report.commands.push(move c)
+    let body = pr_body(report)
+    assert body.contains("It has no tests.") && !body.contains("tests pass")
+    assert body.contains("| blood test | not run | no tests, 47 s |")
+}
+
+test "report: the upgrade steps and their times" {
+    let report = report_sample(.NeedsWork)
+    assert !pr_body(report).contains("Upgrade steps:")
+    let runs: Vec<(str, u64)> = [("lint --fix", 63000), ("rewrite", 1000), ("pkg fetch", 4000), ("pkg update", 2000)]
+    for (name, ms) in runs {
+        let c = report_command(.Upgrade, name, "exited", .Some(0), "")
+        c.duration_ms = ms
+        report.commands.push(move c)
+    }
+    assert pr_body(report).contains(
+        "|\n\nUpgrade steps: blood pkg update 2 s, blood pkg fetch 4 s, blood rewrite 1 s, blood lint --fix 1 min 3 s.\n\n",
+    )
+    report.commands[1].outcome = "could_not_run"
+    report.commands[1].exit_code = .None
+    report.no_baseline = "stopped"
+    assert pr_body(report).contains(
+        "Upgrade steps: blood pkg update 2 s, blood pkg fetch 4 s, blood lint --fix 1 min 3 s.\n\n### No baseline",
+    )
+}
+
+test "report: a hostile name of an upgrade step is not in the times" {
+    let report = report_sample(.NeedsWork)
+    report.commands.push(report_command(.Upgrade, "rewrite", "exited", .Some(0), ""))
+    report.commands.push(report_command(.Upgrade, "`x` @octocat [y](https://evil.example)", "exited", .Some(0), ""))
+    let body = pr_body(report)
+    assert body.contains("\n\nUpgrade steps: blood rewrite under 1 s.\n\n")
+    assert !report_check_outside(body).contains("octocat")
+}
+
+test "report: links to the release notes and the upgrade guide" {
+    let guide = "[upgrade guide](https://github.com/anomalyco/blood/blob/HEAD/docs/guide/upgrading.md)"
+    let cases: Vec<(str, str, bool)> = [
+        ("0.0.25", "0.0.26", false),
+        ("0.0.24", "0.0.26", true),
+        ("0.0.9", "0.1.0", true),
+        ("0.9.0", "1.0.0", true),
+        ("0.0.18446744073709551614", "0.0.18446744073709551615", false),
+    ]
+    for (from, to, between) in cases {
+        let report = report_sample(.NeedsWork)
+        report.from = from.clone()
+        report.to = to.clone()
+        let links = "Read the [release notes of Blood $to](https://github.com/anomalyco/blood/releases/tag/v$to) and the $guide."
+        if between {
+            links.push(
+                " Versions between $from and $to have release notes of their own, if there are any: see [all releases](https://github.com/anomalyco/blood/releases).",
+            )
+        }
+        assert pr_body(report).contains("Upgrades Blood from $from to $to.\n\n$links\n\n")
+    }
+    for hostile in ["0.0.26](https://evil.example) @octocat", "v0.0.26", "0.0.26-rc.1"] {
+        let report = report_sample(.NeedsWork)
+        report.to = hostile.clone()
+        let body = pr_body(report)
+        assert body.contains("\n\nRead the $guide.\n\n") && !body.contains("releases/tag/")
+        report.to = "0.0.26"
+        report.from = hostile.clone()
+        assert !pr_body(report).contains("Versions between")
+    }
+}
+
+test "report: a huge report keeps the links and the times, and the marker still works" {
+    let report = report_sample(.NeedsWork)
+    let long = std.text.repeat("@x`\n", 2000)
+    for _ in 0u64..5000 {
+        report.failures.new.push(report_failure(long, long))
+    }
+    for name in ["pkg update", "pkg fetch", "rewrite", "lint --fix"] {
+        report.commands.push(report_command(.Upgrade, name, "exited", .Some(0), long))
+    }
+    for command in ["check", "test"] {
+        report.commands.push(report_command(.Before, command, "exited", .Some(0), long))
+        report.commands.push(report_command(.After, command, "exited", .Some(1), long))
+    }
+    for i in 0u64..report.commands.len() {
+        report.commands[i].duration_ms = std.u64.MAX
+    }
+    let body = pr_body(report)
+    assert body.len() <= 60000
+    assert body.contains("releases/tag/v0.0.26)")
+    assert body.contains("Upgrade steps: blood pkg update over 100 h,")
+    let m = Marker { from: "0.0.25", to: "0.0.26", status: "needs_work", commit: "abc123" }
+    assert find_marker("$body\n\n${marker_line(m)}") == .Some(m)
 }

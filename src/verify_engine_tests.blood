@@ -282,7 +282,14 @@ test "verify engine: publish accepts what an upgrade with verify commands writes
         assert names(bad.failures.new) == "verify: ./probe.sh 'a b':whole"
         assert names(bad.failures.not_judged) == "verify: blood build \"last one\":whole"
         let body = result(b, "pr_body.md")?
-        assert body.contains("before: passed, after: failed (exit 3)") && body.contains("before: passed, after: not run")
+        // The times are real ones, so only the text around them is compared.
+        let lines = body.split("\n")
+        let at: u64 = 0
+        while lines[at] != "./probe.sh 'a b'" { at += 1 }
+        assert lines[at + 1].starts_with("  before: passed (") && lines[at + 1].contains("), after: failed (exit 3) (")
+        assert lines[at + 1].ends_with(")")
+        assert lines[at + 2] == "blood build \"last one\""
+        assert lines[at + 3].starts_with("  before: passed (") && lines[at + 3].ends_with("), after: not run")
         assert !report_check_outside(body).contains("someone")
     }
 }
