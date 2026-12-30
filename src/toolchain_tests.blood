@@ -521,3 +521,18 @@ test "toolchain: a download without a result is a failure" {
         assert std.sys.Fs.list(dir)?.len() == 0
     }
 }
+
+test "toolchain: no folder for the second compiler removes the first one's" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("toolchain")?
+        let dir = std.path.join(tmp.path(), "toolchains")
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        // Every name that the second version's folder could get is taken.
+        for number in 0..1000 { std.sys.Fs.make_dir_all("$dir/.new-0.0.26-$number")? }
+        let message = toolchain_both(dir, "", "", 0)?
+        assert message == "could not create a folder to download in: remove the old .new-0.0.26-* folders in $dir"
+        assert !std.sys.Fs.exists("$dir.log")?
+        assert !std.sys.Fs.exists("$dir/.new-0.0.25-0")?
+        assert std.sys.Fs.list(dir)?.len() == 1000
+    }
+}
