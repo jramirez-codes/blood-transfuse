@@ -17,6 +17,7 @@ priv layer toolchain_Curl(move redirect: str, move rival: str, move sums: Vec<u8
             return Ran { outcome: .CouldNotRun("unsafe curl arguments") }
         }
         if address.ends_with("/releases/latest") && !redirect.is_empty() {
+            if toolchain_limits(request) != "1200/1260" { return Ran { outcome: .CouldNotRun("wrong time limits") } }
             return Ran { outcome: .Exited(0), stdout: std.bytes.of_str(redirect) }
         }
         let body = if address.ends_with("SHA256SUMS.txt") {
@@ -80,6 +81,15 @@ priv layer toolchain_Releases(
     }
 }
 
+/// The seconds that curl gives itself, and those after which it is stopped.
+priv fn toolchain_limits(request: Request) -> str {
+    let own = "none"
+    for i in 0..request.argv.len() - 1 {
+        if request.argv[i] == "--max-time" { own = request.argv[i + 1].clone() }
+    }
+    "$own/${request.timeout_s}"
+}
+
 /// Writes down in `log` what each `run_all` got, and gives back all but the last `lost` results.
 priv layer toolchain_Batches(move log: str, lost: u64): Runner needs { Runner, std.sys.Fs } {
     fn run(request: Request) -> Ran { Runner.run(request) }
@@ -91,7 +101,7 @@ priv layer toolchain_Batches(move log: str, lost: u64): Runner needs { Runner, s
             let argv = request.argv.view_of()
             let parts = argv[argv.len - 2].split("/")
             let saved = parts[parts.len() - 1].clone()
-            text.push("${argv[argv.len - 1]} $saved\n")
+            text.push("${argv[argv.len - 1]} $saved ${toolchain_limits(request)}\n")
         }
         std.sys.write_text(log, text) ?? ()
         let all = Runner.run_all(requests, width)
@@ -404,11 +414,11 @@ priv fn toolchain_asset(version: str) -> str fails { EngineError } {
     "blood-$version-$arch.tar.gz"
 }
 
-/// What `toolchain_Batches` writes for the two downloads of one version.
-priv fn toolchain_pair(version: str) -> str fails { EngineError } {
+/// What `toolchain_Batches` writes for the two downloads of one version with these time limits.
+priv fn toolchain_pair(version: str, limits: str) -> str fails { EngineError } {
     let sums = toolchain_url(version, "SHA256SUMS.txt")
     let archive = toolchain_url(version, toolchain_asset(version)?)
-    "$sums SHA256SUMS.txt\n$archive archive.tar.gz\n"
+    "$sums SHA256SUMS.txt $limits\n$archive archive.tar.gz $limits\n"
 }
 
 /// Installs 0.0.25 and 0.0.26 and gives the message it failed with, or "" for success.
@@ -434,8 +444,9 @@ test "toolchain: two missing compilers are downloaded in one batch" {
         let dir = std.path.join(tmp.path(), "toolchains")
         defer std.r#test.TempDir.close_quiet(move tmp)
         assert toolchain_both(dir, "", "", 0)? == ""
-        let older = toolchain_pair("0.0.25")?
-        let newer = toolchain_pair("0.0.26")?
+        // Two archives share the connection, so each gets the time of two.
+        let older = toolchain_pair("0.0.25", "2400/2460")?
+        let newer = toolchain_pair("0.0.26", "2400/2460")?
         assert std.sys.Fs.read_text("$dir.log")? == "run_all 4\n$older$newer"
         assert std.sys.Fs.read_text("$dir/0.0.25/blood")? == "#!/bin/sh\n"
         assert std.sys.Fs.read_text("$dir/0.0.26/blood")? == "#!/bin/sh\n"
@@ -456,7 +467,7 @@ test "toolchain: only the missing compiler is downloaded" {
         std.sys.Fs.make_dir_all("$dir/0.0.25")?
         std.sys.write_text("$dir/0.0.25/blood", "already here")?
         assert toolchain_both(dir, "", "", 0)? == ""
-        let newer = toolchain_pair("0.0.26")?
+        let newer = toolchain_pair("0.0.26", "1200/1260")?
         assert std.sys.Fs.read_text("$dir.log")? == "run_all 4\n$newer"
         assert std.sys.Fs.read_text("$dir/0.0.25/blood")? == "already here"
         assert std.sys.Fs.list("$dir/0.0.25")?.len() == 1

@@ -6,13 +6,15 @@ const ARCHIVE_LIMIT: u64 = 1_073_741_824
 const UNPACKED_LIMIT: u64 = 4_294_967_296
 const ENTRY_LIMIT: u64 = 100_000
 const CHUNK: u64 = 65_536
+/// How long curl may take for one release, in seconds.
+const CURL_LIMIT_S: u64 = 1200
 
 /// The newest stable release of Blood. `work` is an existing folder to run in.
 pub fn latest_release(work: str) -> semver.Version needs { Runner } fails { EngineError } {
     let latest = "$RELEASES/latest"
     // No `-L`: the redirect itself names the release.
     let extra: Vec<str> = ["-o", "/dev/null", "-w", "%{redirect_url}", latest.clone()]
-    let ran = Runner.run(curl_request(work, move extra))
+    let ran = Runner.run(curl_request(work, move extra, CURL_LIMIT_S))
     let out = curl_output(ran, latest)?
     let url = std.text.from_utf8_lossy(out.view_of())
     let .Some(version) = version_from_release_url(url) else {
@@ -59,13 +61,15 @@ priv fn archive_name(version: semver.Version, arch: str) -> str {
 priv fn download_releases(versions: Vec<semver.Version>, folders: Vec<str>, arch: str) needs { Runner } fails { EngineError } {
     let urls: Vec<str> = []
     let requests: Vec<Request> = []
+    // They share the connection, so each gets the time that all would take one after the other.
+    let limit_s = CURL_LIMIT_S * versions.len()
     for i in 0..versions.len() {
         let base = "$RELEASES/download/v${versions[i]}"
         let file = archive_name(versions[i], arch)
         for (name, saved) in [("SHA256SUMS.txt", "SHA256SUMS.txt"), (file.clone(), "archive.tar.gz")] {
             let url = "$base/$name"
             let extra: Vec<str> = ["-L", "-o", std.path.join(folders[i], saved), url.clone()]
-            requests.push(curl_request(folders[i], move extra))
+            requests.push(curl_request(folders[i], move extra, limit_s))
             urls.push(move url)
         }
     }
@@ -193,14 +197,14 @@ priv fn machine() -> str fails { EngineError } {
     fail EngineError { message: "Blood has no compiler for this machine: only Linux on x86_64 and arm64 is supported" }
 }
 
-/// A curl run that speaks HTTPS only.
-priv fn curl_request(cwd: str, move extra: Vec<str>) -> Request {
+/// A curl run that speaks HTTPS only. It gives up after `limit_s`, and is stopped a minute later.
+priv fn curl_request(cwd: str, move extra: Vec<str>, limit_s: u64) -> Request {
     let argv: Vec<str> = [
         "curl", "-q", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "-fsS",
-        "--retry", "2", "--connect-timeout", "30", "--max-time", "1200",
+        "--retry", "2", "--connect-timeout", "30", "--max-time", "$limit_s",
     ]
     for arg in move extra { argv.push(move arg) }
-    Request { argv: move argv, cwd: cwd.clone(), timeout_s: 1260 }
+    Request { argv: move argv, cwd: cwd.clone(), timeout_s: limit_s + 60 }
 }
 
 /// What a curl run wrote to stdout. `what` names the download.
