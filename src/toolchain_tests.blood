@@ -50,6 +50,56 @@ priv layer toolchain_NoRun: Runner {
     }
 }
 
+/// Plays curl for any version: the same `archive` for each, with a `SHA256SUMS.txt` to match. The
+/// download from `broken` fails, and the version `wrong` gets a checksum of zeros.
+priv layer toolchain_Releases(
+    move broken: str, move wrong: str, move arch: str, move good: str, move archive: Vec<u8>
+): Runner needs { std.sys.Fs } {
+    fn run(request: Request) -> Ran {
+        let argv = request.argv.view_of()
+        let address = argv[argv.len - 1].clone()
+        if argv[0] != "curl" || argv[argv.len - 4] != "-L" || argv[argv.len - 3] != "-o" {
+            return Ran { outcome: .CouldNotRun("unexpected curl arguments") }
+        }
+        if address == broken {
+            return Ran { outcome: .Exited(22), stderr: std.bytes.of_str("curl: (22) not found\n") }
+        }
+        let body = if address.ends_with("SHA256SUMS.txt") {
+            let parts = address.split("/")
+            let tag = parts[parts.len() - 2].clone()
+            let version = tag[1..tag.len()].clone()
+            let hash = if version == wrong { "0".repeat(64) } else { good.clone() }
+            std.bytes.of_str("$hash  blood-$version-$arch.tar.gz\n")
+        } else {
+            archive.clone()
+        }
+        try { std.sys.Fs.write(argv[argv.len - 2], body)? } catch {
+            std.sys.IoError { .. } => return Ran { outcome: .CouldNotRun("could not write") }
+        }
+        Ran { outcome: .Exited(0) }
+    }
+}
+
+/// Writes down in `log` what each `run_all` got, and gives back all but the last `lost` results.
+priv layer toolchain_Batches(move log: str, lost: u64): Runner needs { Runner, std.sys.Fs } {
+    fn run(request: Request) -> Ran { Runner.run(request) }
+
+    fn run_all(requests: Vec<Request>, width: u64) -> Vec<Ran> {
+        let text = std.sys.Fs.read_text(log) ?? ""
+        text.push("run_all $width\n")
+        for request in requests {
+            let argv = request.argv.view_of()
+            let parts = argv[argv.len - 2].split("/")
+            let saved = parts[parts.len() - 1].clone()
+            text.push("${argv[argv.len - 1]} $saved\n")
+        }
+        std.sys.write_text(log, text) ?? ()
+        let all = Runner.run_all(requests, width)
+        all.truncate(all.len() - lost)
+        all
+    }
+}
+
 priv struct toolchain_Member {
     header: tar.Header
     data: str = ""
@@ -109,7 +159,7 @@ priv fn toolchain_version() -> semver.Version {
 priv fn toolchain_install(dir: str, move sums: Vec<u8>, move archive: Vec<u8>) -> str needs { std.sys.Fs } {
     provide { toolchain_Curl("", "", move sums, move archive) } {
         try {
-            let _ = ensure_toolchain(dir, toolchain_version())?
+            let _ = ensure_toolchains(dir, [toolchain_version()])?
             ""
         } catch {
             EngineError { message } => message
@@ -162,7 +212,7 @@ test "toolchain: installs a good archive, then uses it without running anything"
         assert std.sys.Fs.list(dir)?.len() == 4
 
         provide { toolchain_NoRun } {
-            assert ensure_toolchain(dir, toolchain_version())? == program
+            assert ensure_toolchains(dir, [toolchain_version()])? == [program.clone()]
         }
     }
 }
@@ -182,7 +232,7 @@ test "toolchain: what is already at the version's path is refused and kept" {
             for name in ["folder", "file", "link"] {
                 let dir = std.path.join(root, name)
                 let message = try {
-                    let _ = ensure_toolchain(dir, toolchain_version())?
+                    let _ = ensure_toolchains(dir, [toolchain_version()])?
                     ""
                 } catch {
                     EngineError { message } => message
@@ -206,7 +256,7 @@ test "toolchain: a run that finishes first wins" {
         let archive = toolchain_good()?
         let sums = toolchain_sums(archive)?
         provide { toolchain_Curl("", "$dir/0.0.26", move sums, move archive) } {
-            assert ensure_toolchain(dir, toolchain_version())? == "$dir/0.0.26/blood"
+            assert ensure_toolchains(dir, [toolchain_version()])? == ["$dir/0.0.26/blood"]
         }
         assert std.sys.Fs.read_text("$dir/0.0.26/blood")? == "the other run's"
         assert std.sys.Fs.list("$dir/0.0.26")?.len() == 1
@@ -338,5 +388,136 @@ test "toolchain: latest_release reports an address it cannot read and a failing 
         let kept = "x".repeat(200)
         assert long == "could not read the latest Blood release from \"$kept\""
         assert toolchain_latest("") == "could not download https://github.com/anomalyco/blood/releases/latest: curl exited with 22: curl: (22) not found"
+    }
+}
+
+priv fn toolchain_older() -> semver.Version {
+    semver.Version { major: 0, minor: 0, patch: 25 }
+}
+
+priv fn toolchain_url(version: str, name: str) -> str {
+    "https://github.com/anomalyco/blood/releases/download/v$version/$name"
+}
+
+priv fn toolchain_asset(version: str) -> str fails { EngineError } {
+    let arch = machine()?
+    "blood-$version-$arch.tar.gz"
+}
+
+/// What `toolchain_Batches` writes for the two downloads of one version.
+priv fn toolchain_pair(version: str) -> str fails { EngineError } {
+    let sums = toolchain_url(version, "SHA256SUMS.txt")
+    let archive = toolchain_url(version, toolchain_asset(version)?)
+    "$sums SHA256SUMS.txt\n$archive archive.tar.gz\n"
+}
+
+/// Installs 0.0.25 and 0.0.26 and gives the message it failed with, or "" for success.
+priv fn toolchain_both(dir: str, move broken: str, move wrong: str, lost: u64) -> str needs { std.sys.Fs } fails { tar.Error, EngineError } {
+    let archive = toolchain_good()?
+    let arch = machine()?
+    let good = std.text.to_hex(std.crypto.sha256(archive.view_of()).to_vec())
+    let releases_log = "$dir.log"
+    provide { toolchain_Releases(move broken, move wrong, move arch, move good, move archive), toolchain_Batches(releases_log, lost) } {
+        try {
+            let programs = ensure_toolchains(dir, [toolchain_older(), toolchain_version()])?
+            assert programs == ["$dir/0.0.25/blood", "$dir/0.0.26/blood"]
+            ""
+        } catch {
+            EngineError { message } => message
+        }
+    }
+}
+
+test "toolchain: two missing compilers are downloaded in one batch" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("toolchain")?
+        let dir = std.path.join(tmp.path(), "toolchains")
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        assert toolchain_both(dir, "", "", 0)? == ""
+        let older = toolchain_pair("0.0.25")?
+        let newer = toolchain_pair("0.0.26")?
+        assert std.sys.Fs.read_text("$dir.log")? == "run_all 4\n$older$newer"
+        assert std.sys.Fs.read_text("$dir/0.0.25/blood")? == "#!/bin/sh\n"
+        assert std.sys.Fs.read_text("$dir/0.0.26/blood")? == "#!/bin/sh\n"
+        assert std.sys.Fs.list(dir)?.len() == 2
+
+        provide { toolchain_NoRun } {
+            let both = ensure_toolchains(dir, [toolchain_version(), toolchain_older()])?
+            assert both == ["$dir/0.0.26/blood", "$dir/0.0.25/blood"]
+        }
+    }
+}
+
+test "toolchain: only the missing compiler is downloaded" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("toolchain")?
+        let dir = std.path.join(tmp.path(), "toolchains")
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.make_dir_all("$dir/0.0.25")?
+        std.sys.write_text("$dir/0.0.25/blood", "already here")?
+        assert toolchain_both(dir, "", "", 0)? == ""
+        let newer = toolchain_pair("0.0.26")?
+        assert std.sys.Fs.read_text("$dir.log")? == "run_all 4\n$newer"
+        assert std.sys.Fs.read_text("$dir/0.0.25/blood")? == "already here"
+        assert std.sys.Fs.list("$dir/0.0.25")?.len() == 1
+        assert std.sys.Fs.list(dir)?.len() == 2
+    }
+}
+
+test "toolchain: any one failed download installs nothing" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("toolchain")?
+        let root = tmp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let urls: Vec<str> = []
+        for version in ["0.0.25", "0.0.26"] {
+            urls.push(toolchain_url(version, "SHA256SUMS.txt"))
+            urls.push(toolchain_url(version, toolchain_asset(version)?))
+        }
+        for i in 0..urls.len() {
+            let dir = std.path.join(root, "toolchains-$i")
+            let message = toolchain_both(dir, urls[i].clone(), "", 0)?
+            assert message == "could not download ${urls[i]}: curl exited with 22: curl: (22) not found"
+            assert std.sys.Fs.list(dir)?.len() == 0
+        }
+    }
+}
+
+test "toolchain: a wrong checksum of the second compiler keeps the first" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("toolchain")?
+        let dir = std.path.join(tmp.path(), "toolchains")
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let name = toolchain_asset("0.0.26")?
+        let wrong = "0".repeat(64)
+        let archive = toolchain_good()?
+        let got = std.text.to_hex(std.crypto.sha256(archive.view_of()).to_vec())
+        let message = toolchain_both(dir, "", "0.0.26", 0)?
+        assert message == "the checksum of $name is wrong: expected $wrong, got $got"
+        assert std.sys.Fs.read_text("$dir/0.0.25/blood")? == "#!/bin/sh\n"
+        assert std.sys.Fs.list(dir)?.len() == 1
+    }
+}
+
+test "toolchain: a wrong checksum of the first compiler installs neither" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("toolchain")?
+        let dir = std.path.join(tmp.path(), "toolchains")
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let name = toolchain_asset("0.0.25")?
+        let message = toolchain_both(dir, "", "0.0.25", 0)?
+        assert message.starts_with("the checksum of $name is wrong: ")
+        assert std.sys.Fs.list(dir)?.len() == 0
+    }
+}
+
+test "toolchain: a download without a result is a failure" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("toolchain")?
+        let dir = std.path.join(tmp.path(), "toolchains")
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let url = toolchain_url("0.0.26", toolchain_asset("0.0.26")?)
+        assert toolchain_both(dir, "", "", 1)? == "could not download $url: no result"
+        assert std.sys.Fs.list(dir)?.len() == 0
     }
 }

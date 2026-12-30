@@ -42,6 +42,18 @@ layer Runner.NoNetwork: Runner needs { Runner } {
     }
 }
 
+/// Runs one command at a time as below, and refuses every batch, noting in `seen` that one came.
+layer Runner.NoBatch(move seen: str): Runner needs { Runner, std.sys.Fs } {
+    fn run(request: Request) -> Ran { Runner.run(request) }
+
+    fn run_all(requests: Vec<Request>, width: u64) -> Vec<Ran> {
+        std.sys.write_text(seen, "run_all $width") ?? ()
+        let all: Vec<Ran> = []
+        for _ in requests { all.push(Ran { outcome: .CouldNotRun("no batches here") }) }
+        all
+    }
+}
+
 bundle EngineTest = { std.sys.Host, Runner.Live, Runner.NoNetwork }
 
 struct Bench {
@@ -140,6 +152,22 @@ test "engine: a clean upgrade" {
         assert bench_git(b.repo, ["status", "--porcelain", "--ignored"]) == ""
         let _ = bench_git(b.repo, ["apply", std.path.join(b.options.out, "changes.patch")])
         assert std.sys.Fs.read_text(std.path.join(b.repo, "package.blood"))? == PACKAGE.replace("0.0.9", "0.0.10")
+    }
+}
+
+test "engine: commands that run project code are never overlapped" {
+    provide { EngineTest } {
+        let t = std.r#test.TempDir.with_prefix("engine")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        b.options.verify = [verify_given(["true"])]
+        let seen = std.path.join(b.dir, "batch")
+        provide { Runner.NoBatch(seen.clone()) } {
+            let report = run_upgrade(b.options)?
+            assert report.status == .Clean
+            assert report.commands.len() == 11
+        }
+        assert !std.sys.Fs.exists(seen)?
     }
 }
 
