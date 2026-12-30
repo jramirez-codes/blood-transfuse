@@ -12,7 +12,8 @@ pub fn latest_release(work: str) -> semver.Version needs { Runner } fails { Engi
     let latest = "$RELEASES/latest"
     // No `-L`: the redirect itself names the release.
     let extra: Vec<str> = ["-o", "/dev/null", "-w", "%{redirect_url}", latest.clone()]
-    let out = curl(work, move extra, latest)?
+    let ran = Runner.run(curl_request(work, move extra))
+    let out = curl_output(ran, latest)?
     let url = std.text.from_utf8_lossy(out.view_of())
     let .Some(version) = version_from_release_url(url) else {
         let shown = cut(url, 200)
@@ -21,22 +22,69 @@ pub fn latest_release(work: str) -> semver.Version needs { Runner } fails { Engi
     version
 }
 
-/// The path of the `blood` program of `version`, at `<toolchains>/<version>/blood`. Downloads and
-/// checks the release if it isn't there yet. Deletes nothing but what this call made itself.
-pub fn ensure_toolchain(toolchains: str, version: semver.Version) -> str needs { Runner, std.sys.Fs } fails { EngineError } {
+/// At most this many downloads at once: the checksums and the archive of two compilers.
+const DOWNLOADS_AT_ONCE: u64 = 4
+
+/// The path of the `blood` program of each version, at `<toolchains>/<version>/blood`, in the order
+/// of `versions`. Downloads the releases that aren't there yet, all before the first is checked.
+/// Deletes nothing but what this call made itself.
+pub fn ensure_toolchains(toolchains: str, versions: Vec<semver.Version>) -> Vec<str> needs { Runner, std.sys.Fs } fails { EngineError } {
+    let programs: Vec<str> = []
+    let missing: Vec<semver.Version> = []
+    for version in versions {
+        let home = std.path.join(toolchains, "$version")
+        let program = std.path.join(home, "blood")
+        if !installed(home, program)? { missing.push(version.clone()) }
+        programs.push(move program)
+    }
+    if missing.is_empty() { return programs }
+    let arch = machine()?
+    make_dirs(toolchains)?
+    let folders: Vec<str> = []
+    defer discard_all(folders)
+    for version in missing { folders.push(make_staging(toolchains, version)?) }
+    download_releases(missing, folders, arch)?
+    // One at a time, so that only one archive is in memory.
+    for i in 0..missing.len() { install_release(toolchains, missing[i], arch, folders[i])? }
+    programs
+}
+
+/// The name of a release's archive for the machine `arch`.
+priv fn archive_name(version: semver.Version, arch: str) -> str {
+    "blood-$version-$arch.tar.gz"
+}
+
+/// Downloads `SHA256SUMS.txt` and the archive of each version into its folder. Fails on the first
+/// download, in that order, that did not work.
+priv fn download_releases(versions: Vec<semver.Version>, folders: Vec<str>, arch: str) needs { Runner } fails { EngineError } {
+    let urls: Vec<str> = []
+    let requests: Vec<Request> = []
+    for i in 0..versions.len() {
+        let base = "$RELEASES/download/v${versions[i]}"
+        let file = archive_name(versions[i], arch)
+        for (name, saved) in [("SHA256SUMS.txt", "SHA256SUMS.txt"), (file.clone(), "archive.tar.gz")] {
+            let url = "$base/$name"
+            let extra: Vec<str> = ["-L", "-o", std.path.join(folders[i], saved), url.clone()]
+            requests.push(curl_request(folders[i], move extra))
+            urls.push(move url)
+        }
+    }
+    let ran = Runner.run_all(requests, DOWNLOADS_AT_ONCE)
+    for i in 0..urls.len() {
+        let .Some(one) = ran.get_view(i) else {
+            fail EngineError { message: "could not download ${urls[i]}: no result" }
+        }
+        let _ = curl_output(one, urls[i])?
+    }
+}
+
+/// Checks and unpacks the release downloaded into `staging`, and moves it to its place.
+priv fn install_release(toolchains: str, version: semver.Version, arch: str, staging: str) needs { std.sys.Fs } fails { EngineError } {
     let home = std.path.join(toolchains, "$version")
     let program = std.path.join(home, "blood")
-    if installed(home, program)? { return program }
-    let arch = machine()?
-    let file = "blood-$version-$arch.tar.gz"
-    make_dirs(toolchains)?
-    let staging = make_staging(toolchains, version)?
-    defer discard(staging)
+    let file = archive_name(version, arch)
     let sums_path = std.path.join(staging, "SHA256SUMS.txt")
     let archive_path = std.path.join(staging, "archive.tar.gz")
-    let base = "$RELEASES/download/v$version"
-    download(staging, "$base/SHA256SUMS.txt", sums_path)?
-    download(staging, "$base/$file", archive_path)?
     let sums_bytes = read_bounded(sums_path, SUMS_LIMIT)?
     let sums = std.text.from_utf8_lossy(sums_bytes.view_of())
     let archive = read_bounded(archive_path, ARCHIVE_LIMIT)?
@@ -53,7 +101,7 @@ pub fn ensure_toolchain(toolchains: str, version: semver.Version) -> str needs {
         fail EngineError { message: "$file has no blood program" }
     }
     // Another run may have finished first. A rename would replace an empty folder, so look again.
-    if installed(home, program)? { return program }
+    if installed(home, program)? { return }
     try { std.sys.Fs.rename(files, home)? } catch {
         std.sys.IoError { path, kind } => {
             if !is_file(program) {
@@ -61,7 +109,6 @@ pub fn ensure_toolchain(toolchains: str, version: semver.Version) -> str needs {
             }
         }
     }
-    program
 }
 
 /// Whether `program` is there to use. Fails when something else is at `home`: it may be the user's.
@@ -146,14 +193,18 @@ priv fn machine() -> str fails { EngineError } {
     fail EngineError { message: "Blood has no compiler for this machine: only Linux on x86_64 and arm64 is supported" }
 }
 
-/// Runs curl over HTTPS only and gives what it wrote to stdout. `what` names the download.
-priv fn curl(cwd: str, move extra: Vec<str>, what: str) -> Vec<u8> needs { Runner } fails { EngineError } {
+/// A curl run that speaks HTTPS only.
+priv fn curl_request(cwd: str, move extra: Vec<str>) -> Request {
     let argv: Vec<str> = [
         "curl", "-q", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "-fsS",
         "--retry", "2", "--connect-timeout", "30", "--max-time", "1200",
     ]
     for arg in move extra { argv.push(move arg) }
-    let ran = Runner.run(Request { argv: move argv, cwd: cwd.clone(), timeout_s: 1260 })
+    Request { argv: move argv, cwd: cwd.clone(), timeout_s: 1260 }
+}
+
+/// What a curl run wrote to stdout. `what` names the download.
+priv fn curl_output(ran: Ran, what: str) -> Vec<u8> fails { EngineError } {
     let why = match ran.outcome {
         .Exited(code) => {
             if code == 0 { return ran.stdout.clone() }
@@ -166,11 +217,6 @@ priv fn curl(cwd: str, move extra: Vec<str>, what: str) -> Vec<u8> needs { Runne
         .CouldNotRun(reason) => reason.clone(),
     }
     fail EngineError { message: "could not download $what: $why" }
-}
-
-priv fn download(cwd: str, url: str, path: str) needs { Runner } fails { EngineError } {
-    let extra: Vec<str> = ["-L", "-o", path.clone(), url.clone()]
-    let _ = curl(cwd, move extra, url)?
 }
 
 priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
@@ -186,6 +232,10 @@ priv fn make_dirs(path: str) needs { std.sys.Fs } fails { EngineError } {
 /// Removes this run's download folder. A failure here must not hide how the run ended.
 priv fn discard(path: str) needs { std.sys.Fs } {
     std.sys.Fs.remove_tree(path) ?? ()
+}
+
+priv fn discard_all(paths: Vec<str>) needs { std.sys.Fs } {
+    for path in paths { discard(path) }
 }
 
 priv fn read_bounded(path: str, max: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { EngineError } {
