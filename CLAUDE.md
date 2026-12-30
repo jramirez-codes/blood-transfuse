@@ -35,6 +35,8 @@ Action only downloads its prebuilt binary and runs it.
    successfully, changing nothing, if the project is already on it.
 2. Download both compilers (`blood-X.Y.Z-linux-x86_64.tar.gz` or `-linux-arm64`) and check them
    against the release's `SHA256SUMS.txt`. Refuse on a mismatch. Refuse unsafe archive members.
+   Only the `curl` calls overlap (`Runner.run_all`). When one fails, nothing is installed. Checks, unpacking and installing
+   go one compiler after the other. Commands that run project code never overlap: they use `Runner.run`.
 3. Baseline with the old compiler: `blood pkg fetch`, `blood check`, `blood test`. If the fetch failed
    or a command stopped at loading packages, there is no baseline: later failures are "not judged".
    If the fetch only failed on the ref pins in package.lock, the old compiler's `blood pkg update` and a second fetch
