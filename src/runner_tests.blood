@@ -33,15 +33,20 @@ test "a timeout stops the whole process group and keeps the output" {
         let ran = Runner.run(sh("sleep 60 & echo $$!; wait", 1))
         assert ran.outcome == .TimedOut
         let child = std.num.parse_u64((std.text.from_utf8(ran.stdout)?).trim())?
-        let deadline = std.sys.Clock.now() + 5_000_000_000
-        let gone = false
-        while !gone && std.sys.Clock.now() < deadline {
-            // A killed process stays a zombie until its new parent collects it.
-            let stat = std.sys.Fs.read_text("/proc/$child/stat") ?? ""
-            gone = stat == "" || stat.contains(") Z ")
-        }
-        assert gone
+        assert gone_soon(child)
     }
+}
+
+/// Whether the process ends within a few seconds.
+priv fn gone_soon(pid: u64) -> bool needs { std.sys.Clock, std.sys.Fs } {
+    let deadline = std.sys.Clock.now() + 5_000_000_000
+    let gone = false
+    while !gone && std.sys.Clock.now() < deadline {
+        // A killed process stays a zombie until its new parent collects it.
+        let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? ""
+        gone = stat == "" || stat.contains(") Z ")
+    }
+    gone
 }
 
 test "without its own way, a layer runs all requests in order through its run" {
@@ -53,5 +58,74 @@ test "without its own way, a layer runs all requests in order through its run" {
         assert std.text.from_utf8(all[1].stdout)?.starts_with("https://")
         assert std.text.from_utf8(all[2].stdout)? == "b"
         assert all[2].outcome == .Exited(4)
+    }
+}
+
+test "run_all overlaps the programs" {
+    provide { std.sys.Host, Runner.Live } {
+        let t = std.r#test.TempDir.with_prefix("batch")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().clone()
+        // Each waits for the other's file, so one after the other the first would never end.
+        let a = sh("cd '$dir' && touch a && while [ ! -e b ]; do sleep 0.05; done; printf a", 20)
+        let b = sh("cd '$dir' && touch b && while [ ! -e a ]; do sleep 0.05; done; printf b", 20)
+        let all = Runner.run_all([move a, move b], 2)
+        assert all.len() == 2
+        assert all[0].outcome == .Exited(0)
+        assert all[1].outcome == .Exited(0)
+        assert std.text.from_utf8(all[0].stdout)? == "a"
+        assert std.text.from_utf8(all[1].stdout)? == "b"
+    }
+}
+
+test "run_all keeps the order of the requests" {
+    provide { std.sys.Host, Runner.Live } {
+        let all = Runner.run_all([sh("sleep 0.5; printf a", 20), sh("printf b", 20), sh("printf c", 20)], 3)
+        assert all.len() == 3
+        assert std.text.from_utf8(all[0].stdout)? == "a"
+        assert std.text.from_utf8(all[1].stdout)? == "b"
+        assert std.text.from_utf8(all[2].stdout)? == "c"
+    }
+}
+
+test "run_all with width 1 runs one program at a time" {
+    provide { std.sys.Host, Runner.Live } {
+        let t = std.r#test.TempDir.with_prefix("batch")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().clone()
+        let script = "cd '$dir' || exit 1; mkdir lock || exit 9; sleep 0.1; rmdir lock"
+        let all = Runner.run_all([sh(script, 20), sh(script, 20), sh(script, 20)], 1)
+        assert all.len() == 3
+        for ran in all { assert ran.outcome == .Exited(0) }
+    }
+}
+
+test "run_all keeps each failure in its own slot" {
+    provide { std.sys.Host, Runner.Live } {
+        let missing = Request { argv: ["/no/such/program"], cwd: "/", timeout_s: 20 }
+        let all = Runner.run_all([sh("printf err >&2; exit 3", 20), move missing, sh("printf ok", 20)], 3)
+        assert all.len() == 3
+        assert all[0].outcome == .Exited(3)
+        assert std.text.from_utf8(all[0].stderr)? == "err"
+        assert all[1].outcome is .CouldNotRun(_)
+        assert all[2].outcome == .Exited(0)
+        assert std.text.from_utf8(all[2].stdout)? == "ok"
+    }
+}
+
+test "run_all times out each program's whole process group on its own" {
+    provide { std.sys.Host, Runner.Live } {
+        let all = Runner.run_all([sh("printf a", 20), sh("sleep 60 & echo $$!; wait", 1)], 2)
+        assert all.len() == 2
+        assert all[0].outcome == .Exited(0)
+        assert all[1].outcome == .TimedOut
+        let child = std.num.parse_u64((std.text.from_utf8(all[1].stdout)?).trim())?
+        assert gone_soon(child)
+    }
+}
+
+test "run_all with no requests gives no results" {
+    provide { std.sys.Host, Runner.Live } {
+        assert Runner.run_all([], 3).len() == 0
     }
 }
