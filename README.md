@@ -174,7 +174,10 @@ get the time of one command. That is at most 10 times `timeout`, or 150 minutes 
 default: with two of them, set `timeout-minutes: 220`. With a higher `timeout`, also raise `timeout-minutes`: a job that GitHub stops
 leaves no report.
 
-To choose a `timeout`, see how long each command took in the pull request, or `duration_ms` in `report.json`.
+To choose a `timeout`, start from the times in the pull request, or `duration_ms` in `report.json`, and set it to several times
+the longest one. Some runs are listed in neither, and need that room: adding missing dependency entries takes several checks
+and updates, which together must fit in one `timeout`, or the remaining entries are left to do by hand. Renewing a stale
+`package.lock` must fit in one `timeout` together with the first `blood pkg fetch`, whose time is only in `report.json`.
 
 ### Limits
 
