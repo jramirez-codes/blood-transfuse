@@ -104,7 +104,7 @@ test "action: anything but a known status as the last line gives no status" {
     provide { std.sys.Host, Runner.Live } {
         let said = [
             "clean: no problems with the new compiler. Results are in out\n",
-            "status: unchanged\n",
+            "status: finished\n",
             "status: clean\nand one more line\n",
             "status: clean, mostly\n",
         ]
