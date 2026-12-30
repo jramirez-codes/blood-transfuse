@@ -77,7 +77,8 @@ Your project needs a `toolchain:` pin in `package.blood` or `workspace.blood`, s
 4. Start it once by hand under **Actions → Blood upgrade → Run workflow**, or wait for the daily run.
 
 When there is a newer Blood version, it pushes the branch `blood-transfuse/upgrade` and opens one pull request, or updates
-the open one. The pull request is a draft while something needs work. The full results are in the run's artifacts. As long as
+the open one. The pull request is a draft while something needs work. The run's page shows the text of the pull request, also when
+there is nothing to publish, and the full results are in its artifacts. As long as
 neither the upgrade, its result nor your default branch changes, it leaves the pull request as you left it.
 
 - **To refuse an upgrade**, close its pull request and keep the branch. The next Blood version gets a new pull request.
@@ -93,6 +94,11 @@ neither the upgrade, its result nor your default branch changes, it leaves the p
 
 `publish` gets only the patch and the report, and trusts neither. It refuses the whole patch if a file in it is outside the
 project, in `.git` or `.github`, a link or a submodule.
+
+**Already set it up?** Your workflow file is your own copy, so it doesn't change with a new version. To skip the `publish` job when
+the project is up to date, copy the new [example](examples/blood-transfuse.yml) again and put your own changes back. It adds
+`outputs` to the `upgrade` job and an `if` to `publish`. It takes a release newer than 0.3.1: with an older one there is no status,
+and `publish` runs each time, as before.
 
 **Your other workflows wait for you.** For a pull request made with the default token, GitHub creates the `pull_request` runs
 but holds them until someone with write access clicks **Approve workflows to run**. Workflows for pushes and other events
@@ -148,7 +154,7 @@ failures are sorted like the others. `blood` is the compiler being tested, also 
 - **Put no secrets in them.** The commands, and the output of one that fails, are shown in the pull request and the results.
 - They get the same small environment without tokens as the `blood` commands, and run only in the read-only `upgrade` job, never
   in `publish`.
-- Each one adds up to 2 times `timeout` to the job: raise the job's `timeout-minutes` [to match](#inputs).
+- Each one adds up to 2 times `timeout` to the job: raise the job's `timeout-minutes` [to match](#time-limits).
 
 #### Without a toolchain pin
 
@@ -165,6 +171,19 @@ upgrade. A pin saves you that.
 | `verify` | engine | none: [your own commands](#your-own-commands), one per line |
 | `results` | publish | none, it is required |
 | `token` | publish | the workflow's own token |
+
+#### Outputs
+
+The first action has two outputs:
+
+| Output | Value |
+|---|---|
+| `results` | the folder with the results |
+| `status` | the [status](#run-it): `up_to_date`, `clean`, `clean_with_advice` or `needs_work`. Empty when it is not known |
+
+The example skips `publish` only for `up_to_date`. With an empty status it runs, and checks the results itself as always.
+
+#### Time limits
 
 An upgrade runs 9 `blood` commands, each with this limit. Adding missing dependency entries takes more runs, which together
 get the time of one command. That is at most 10 times `timeout`, or 150 minutes by default, and the `upgrade` job's
@@ -189,7 +208,7 @@ leaves no report.
 - Where GitHub doesn't support drafts, the pull request only says that it needs work.
 - When GitHub refuses to turn a pull request into a draft for another reason, the text says that it needs work, and each run
   tries again. When GitHub gives no answer, nothing is pushed.
-- Without changes there is no pull request, even when something needs work: the run's results say what.
+- Without changes there is no pull request, even when something needs work: the run's page says what.
 - An open pull request stays as it is when the project is already up to date or the new patch is empty.
 - `publish` only accepts a patch in the form that the engine writes, with one entry for each file and without copies or
   renames. A moved file is one deleted and one new file.
@@ -247,7 +266,7 @@ Each run first removes the results of the last one. It stops if `--out` has file
 written itself, or that Git tracks.
 
 It exits with 0 when it finished, 1 when it failed itself and 2 for wrong usage. When it finished, `status` in `report.json`
-is one of these:
+is one of these, and the last line it prints is `status: ` and the same word:
 
 | Status | Meaning | Pull request |
 |---|---|---|
