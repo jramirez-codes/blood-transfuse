@@ -1,0 +1,27 @@
+namespace transfuse
+
+/// Whether a run is worth doing.
+pub enum Preflight {
+    /// It would only repeat an upgrade. The results that say so are written.
+    Skip { report: Report }
+    /// `to` is the version to upgrade to, when it is known and not older than the project's.
+    Full { why: str, to: Option<str> }
+}
+
+/// Finds out if a run with these options would only repeat what was already published or refused, and then
+/// writes the results that say so. It never fails: without an answer, the full run goes ahead.
+pub fn run_preflight(options: Options) -> Preflight needs { Runner, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    .Full { why: "not built yet", to: .None }
+}
+
+/// What the command prints. The last line is for `action.yml`.
+pub fn preflight_text(found: Preflight, out: str) -> str {
+    match found {
+        .Skip(report) => status_text(report.status, out),
+        .Full { why, to } => {
+            let text = "The full run goes ahead: $why\n"
+            if to is .Some(version) { text.push("to: $version\n") }
+            text
+        }
+    }
+}

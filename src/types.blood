@@ -37,6 +37,16 @@ pub enum Status {
     /// As `Clean`, but the compiler gave advice that a person should read.
     CleanWithAdvice
     NeedsWork
+    /// Nothing was run, because it would only repeat an upgrade that is published or was refused.
+    Unchanged
+}
+
+/// The pull request with the upgrade that a run would only repeat.
+@derive(Eq, Show, std.Json)
+pub struct Repeated {
+    pub pull: u64
+    /// A person closed it to refuse the upgrade.
+    pub closed: bool
 }
 
 /// One failure. Without a `test`, it's the result of the whole command.
@@ -180,4 +190,8 @@ pub struct Report {
     pub advice_left_out: u64 = 0
     /// Automatic fixes that `blood lint --fix` knows about but did not apply. Not a failure.
     pub lint_unapplied: u64 = 0
+    /// Only with the status `Unchanged`.
+    pub repeated: Option<Repeated> = .None
+    /// See `run_key`, or "" when something was not judged, so that the next run tries again.
+    pub key: str = ""
 }

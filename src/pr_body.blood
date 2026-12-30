@@ -6,6 +6,9 @@ pub fn pr_body(report: Report) -> str {
     if report.status == .UpToDate {
         return report_up_to_date(report)
     }
+    if report.status == .Unchanged {
+        return report_unchanged(report)
+    }
     // Built again rather than cut: a cut could remove a closing fence. The list of advice goes first.
     for advice in [true, false] {
         let body = report_body(report, true, advice)
@@ -20,6 +23,15 @@ priv fn report_up_to_date(report: Report) -> str {
         return "This project uses Blood ${report.from}, which is newer than the latest release ${report.to}. There is nothing to do."
     }
     "This project already uses Blood ${report.from}. Nothing to do."
+}
+
+priv fn report_unchanged(report: Report) -> str {
+    let .Some(repeated) = report.repeated.clone() else { return "Nothing was run." }
+    let upgrade = "the upgrade from Blood ${report.from} to ${report.to}"
+    if repeated.closed {
+        return "Nothing was run: pull request #${repeated.pull} for $upgrade was closed without merging it. Reopen it, or delete the branch $BOT_BRANCH to get a new one."
+    }
+    "Nothing was run: pull request #${repeated.pull} already has the result of $upgrade, and nothing that decides it has changed. Start the workflow by hand to run it anyway."
 }
 
 /// Without `blocks`, only headings and counts stand for the lists, so the body stays small. `advice` is the

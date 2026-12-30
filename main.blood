@@ -11,6 +11,7 @@ priv fn status_word(status: Status) -> str {
         .Clean => "clean",
         .CleanWithAdvice => "clean_with_advice",
         .NeedsWork => "needs_work",
+        .Unchanged => "unchanged",
     }
 }
 
@@ -21,6 +22,7 @@ priv fn status_text(status: Status, out: str) -> str {
         .Clean => "clean: no problems with the new compiler",
         .CleanWithAdvice => "clean, with advice to read: no problems with the new compiler, but see the report",
         .NeedsWork => "needs work: see the report",
+        .Unchanged => "nothing was run, because this upgrade is already published or was refused",
     }
     "$what. Results are in $out\nstatus: ${status_word(status)}\n"
 }
@@ -34,6 +36,10 @@ pub fn run_cli(args: Vec<str>) -> u8 needs { Runner, std.sys.Fs, std.sys.Env, st
             .Run(options) => {
                 let report = run_upgrade(options)?
                 std.sys.Stdio.write_out(status_text(report.status, options.out))?
+            }
+            .Preflight(options) => {
+                let found = run_preflight(options)
+                std.sys.Stdio.write_out(preflight_text(found, options.out))?
             }
             .Publish(options) => {
                 let said = run_publish(options)?

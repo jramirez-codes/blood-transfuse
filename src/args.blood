@@ -23,6 +23,8 @@ pub struct PublishOptions {
 
 pub enum Action {
     Run { options: Options }
+    /// Only finds out whether `Run` with these options would repeat an upgrade.
+    Preflight { options: Options }
     Publish { options: PublishOptions }
     ShowHelp
     ShowVersion
@@ -30,6 +32,7 @@ pub enum Action {
 
 pub const HELP: str = """
     usage: blood-transfuse [PROJECT_DIR] [--from X.Y.Z] [--to X.Y.Z] [--out DIR] [--timeout SECONDS] [--toolchains DIR] [--no-add-deps] [--verify COMMANDS]
+           blood-transfuse preflight [the same as above]
            blood-transfuse publish [PROJECT_DIR] [--results DIR]
     Upgrades a copy of a Blood project to a newer compiler and writes a patch, a report and a pull request text.
 
@@ -44,14 +47,19 @@ pub const HELP: str = """
       -h, --help         show this help
       --version          show the version
 
+    preflight finds out if such a run would only repeat an upgrade that has a pull request already or was refused by
+    closing it. Then it writes results with the status unchanged. Else it says why not, and the run should go ahead.
+    It is for scheduled runs in GitHub Actions, before any of the project's code runs. It needs git, curl, gh and the
+    variables GITHUB_EVENT_NAME, GH_TOKEN, GITHUB_REPOSITORY and GITHUB_REF.
+
     publish applies such results to a fresh checkout of the default branch, pushes them to the branch
     blood-transfuse/upgrade and opens or updates one pull request. It is for a GitHub Actions job that runs none of
     the project's code. It needs git, gh and the variables GH_TOKEN, GITHUB_REPOSITORY and GITHUB_REF.
 
       --results DIR      the --out folder of the run to publish (default: .blood-transfuse)
 
-    Exit status: 0 finished (report.json says up_to_date, clean, clean_with_advice or needs_work), 1 the engine
-    failed, 2 wrong usage.
+    Exit status: 0 finished (report.json says up_to_date, clean, clean_with_advice, needs_work or
+    unchanged), 1 the engine failed, 2 wrong usage.
 
     """
 
@@ -60,12 +68,23 @@ pub fn parse_args(args: Vec<str>) -> Action fails { UsageError } {
     if args_has_flag(args, "-h") || args_has_flag(args, "--help") { return .ShowHelp }
     if args_has_flag(args, "--version") { return .ShowVersion }
     if args.get_cloned(0) == .Some("publish") { return .Publish(parse_publish(args)?) }
+    if args.get_cloned(0) == .Some("preflight") {
+        let options = try { parse_run(args, 1)? } catch {
+            // One line, so that no part of it can look like a command for the runner.
+            UsageError { message } => fail UsageError { message: one_line(message) }
+        }
+        return .Preflight(move options)
+    }
+    .Run(parse_run(args, 0)?)
+}
 
+/// Reads the options of an upgrade, from `args[start]` on.
+priv fn parse_run(args: Vec<str>, start: u64) -> Options fails { UsageError } {
     let options = Options {}
     let given: Vec<str> = []
     let has_project = false
     let only_folders = false
-    let i: u64 = 0
+    let i = start
     while i < args.len() {
         let arg: view str = args[i]
         i += 1
@@ -124,7 +143,7 @@ pub fn parse_args(args: Vec<str>) -> Action fails { UsageError } {
             if from > to { fail UsageError { message: "--from must not be newer than --to" } }
         }
     }
-    .Run(move options)
+    options
 }
 
 /// Reads the arguments after the word `publish`, which is the first of `args`.

@@ -25,8 +25,8 @@ pub fn read_results(dir: str) -> Results needs { std.sys.Fs } fails { EngineErro
         std.Malformed { .. } => fail EngineError { message: "report.json is not UTF-8 text" }
     }
     let report = parse_report(text)?
-    if report.status == .UpToDate && !patch.is_empty() {
-        fail EngineError { message: "report.json says up_to_date, but changes.patch is not empty" }
+    if (report.status == .UpToDate || report.status == .Unchanged) && !patch.is_empty() {
+        fail EngineError { message: "report.json says ${status_word(report.status)}, but changes.patch is not empty" }
     }
     Results { report: move report, patch: move patch }
 }
@@ -113,7 +113,20 @@ pub fn parse_report(text: str) -> Report fails { EngineError } {
     let to = results_version(report.to, "to")?
     results_check_advice(report.advice, report.advice_left_out)?
     let failures = report.failures
-    if report.status == .UpToDate {
+    if (report.status == .Unchanged) != report.repeated.is_some() {
+        fail results_unusable("a pull request that it would repeat goes with the status unchanged, and only with that")
+    }
+    if report.status == .Unchanged {
+        if from >= to { fail results_unusable("`from` is not older than `to`") }
+        let bare = Report {
+            status: .Unchanged,
+            from: report.from.clone(),
+            to: report.to.clone(),
+            project: report.project.clone(),
+            repeated: report.repeated.clone(),
+        }
+        if report_json(bare) != text { fail results_unusable("it says unchanged, but lists work") }
+    } else if report.status == .UpToDate {
         if from < to { fail results_unusable("it says up_to_date, but `from` is older than `to`") }
         if !report.commands.is_empty() || why != "" || report.lock_renewed || !report.comparisons.is_empty() || !report.manual_work.is_empty() || !report.added_deps.is_empty()
             || !failures.new.is_empty() || !failures.already_failing.is_empty() || !failures.fixed.is_empty()

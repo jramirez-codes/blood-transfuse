@@ -1,0 +1,52 @@
+namespace transfuse
+
+const KEY_START: str = "<!-- blood-transfuse-key "
+
+/// Names everything that decides what an upgrade gives, so two runs with the same key would do the same.
+/// `commit` is the one that is upgraded and `project` its folder there, `.` for the root.
+pub fn run_key(commit: str, from: str, to: str, project: str, verify: Vec<VerifyCommand>) -> str {
+    // As JSON, so that no two lists of texts look the same.
+    let parts: Vec<str> = [version_line(), commit.clone(), from.clone(), to.clone(), project.clone()]
+    for command in verify { parts.push(command.line.clone()) }
+    let text = std.json.encode(parts)
+    std.text.to_hex(std.crypto.sha256(text).to_vec())
+}
+
+/// Whether nothing in the report asks for another try. A failed `pkg update` or `pkg fetch` does, because
+/// that can be the network's fault.
+pub fn all_judged(report: Report) -> bool {
+    if report.no_baseline != "" || !report.failures.not_judged.is_empty() { return false }
+    for c in report.commands {
+        if c.outcome != "exited" { return false }
+        if c.phase == .Upgrade && !c.ok && (c.command == "pkg update" || c.command == "pkg fetch") { return false }
+    }
+    true
+}
+
+/// Whether `text` is a SHA-256 in lower-case hex.
+pub fn is_key(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !(std.text.is_ascii_digit(c) || (c >= 97 && c <= 102)) { return false }
+    }
+    true
+}
+
+/// An invisible line for the text of a pull request, for right before its `marker_line`.
+pub fn key_line(key: str) -> str {
+    "$KEY_START$key -->"
+}
+
+/// The key in `body`, if it stands right before the last marker. Elsewhere the text can be the project's.
+pub fn find_key(body: str) -> Option<str> {
+    let parts = body.split(MARKER_START)
+    if parts.len() < 2 { return .None }
+    let before = parts[parts.len() - 2].trim().clone()
+    let pieces = before.split(KEY_START)
+    if pieces.len() < 2 { return .None }
+    let last = pieces[pieces.len() - 1].clone()
+    if !last.ends_with(" -->") { return .None }
+    let key = last[..last.len() - " -->".len()].clone()
+    if is_key(key) { .Some(key) } else { .None }
+}

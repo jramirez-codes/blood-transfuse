@@ -9,6 +9,7 @@ priv fn args_outcome(args: Vec<str>) -> str {
         .ShowHelp => "help",
         .ShowVersion => "version",
         .Run(options) => args_summary(options),
+        .Preflight(options) => "preflight ${args_summary(options)}",
         .Publish(options) => "publish ${options.project} results=${options.results}",
     }
 }

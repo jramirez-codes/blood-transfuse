@@ -16,16 +16,17 @@ struct Job {
     ref: str
 }
 
-priv fn read_job() -> Job needs { std.sys.Env } fails { UsageError } {
+/// `command` is the one that asks, for its messages.
+priv fn read_job(command: str) -> Job needs { std.sys.Env } fails { UsageError } {
     // The token belongs to that server, and everything here goes to github.com.
     let server = std.sys.Env.var("GITHUB_SERVER_URL") ?? ""
     if server != "" && server != "https://github.com" {
-        fail UsageError { message: "publish only works on github.com, not on $server" }
+        fail UsageError { message: "$command only works on github.com, not on $server" }
     }
     let values: Vec<str> = []
     for name in ["GITHUB_REPOSITORY", "GH_TOKEN", "GITHUB_REF"] {
         let value = std.sys.Env.var(name) ?? ""
-        if value == "" { fail UsageError { message: "publish needs the environment variable $name" } }
+        if value == "" { fail UsageError { message: "$command needs the environment variable $name" } }
         values.push(move value)
     }
     if !is_repo_name(values[0]) { fail UsageError { message: "GITHUB_REPOSITORY must be like owner/name" } }
@@ -157,10 +158,11 @@ priv fn publish_results(options: PublishOptions) -> str needs { Runner, std.sys.
     let results = read_results(absolute(options.results)?)?
     let report: view Report = results.report
     if report.status == .UpToDate { return "Already on Blood ${report.from}, so there is nothing to publish." }
+    if report.status == .Unchanged { return "The upgrade was not run again, so there is nothing to publish." }
     if results.patch.is_empty() {
         return "The patch is empty, so there is no pull request to open. See report.json in the results of the engine's job."
     }
-    let job = read_job()?
+    let job = read_job("publish")?
     check_patch_size(results.patch)?
     let given = find_checkout(absolute(options.project)?)?
     let project = if given.prefix == "" { "." } else { given.prefix.clone() }
@@ -231,6 +233,8 @@ priv fn publish_results(options: PublishOptions) -> str needs { Runner, std.sys.
     }
     let status = if needs_work { "needs_work" } else if report.status == .Clean { "clean" } else { "clean_with_advice" }
     let body = pr_body(report)
+    // The report is untrusted: any other text could be a comment or a marker of its own.
+    if is_key(report.key) { body.push("\n\n${key_line(report.key)}") }
     let done = marked(body, upgrade, status, new)
     // As long as this names no commit, the next run finishes what fails here.
     let unfinished = marked(body, upgrade, status, "unfinished")

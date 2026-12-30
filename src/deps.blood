@@ -12,6 +12,8 @@ pub struct DepsStep {
     /// The root of the workspace in the copy, "" when nothing was missing or it is unknown.
     pub root: str = ""
     pub manual_work: Vec<ManualWork> = []
+    /// Every run finished in time and gave an answer.
+    pub judged: bool = true
 }
 
 /// A package.blood in the copy.
@@ -42,6 +44,8 @@ priv struct DepsState {
     manual_work: Vec<ManualWork> = []
     /// Blood's own packages, once they were needed.
     catalog: Option<Vec<str>> = .None
+    /// A run did not finish or gave no answer.
+    unanswered: bool = false
 }
 
 /// The new compiler and where it runs.
@@ -320,6 +324,7 @@ priv fn deps_apply(tool: DepsTool, mut state: DepsState, move wanted: Vec<DepsEn
             if !late && refused.is_none() {
                 state.added = move entries
                 if missing_unknown(check) is .Some(why) {
+                    state.unanswered = true
                     state.manual_work.push(ManualWork {
                         message: "after dependency entries were added, it is unknown whether more are missing: $why",
                     })
@@ -349,6 +354,7 @@ priv fn deps_apply(tool: DepsTool, mut state: DepsState, move wanted: Vec<DepsEn
             deps_give_up(mut state, deps_missing_of(state, entry), state.manifests[entry.at].shown.clone(), why)
         }
         if late || !finished {
+            state.unanswered = true
             for rest in waiting {
                 for entry in rest {
                     deps_give_up(mut state, deps_missing_of(state, entry), state.manifests[entry.at].shown.clone(), why)
@@ -374,6 +380,7 @@ priv fn add_missing_deps(lab: Lab, program: str, version: str) -> DepsStep needs
     if missing_unknown(first) is .Some(why) {
         return DepsStep {
             manual_work: [ManualWork { message: "it is unknown whether dependency entries are missing, so none were added: $why" }],
+            judged: false,
         }
     }
     let missing = missing_deps(first)
@@ -400,7 +407,11 @@ priv fn add_missing_deps(lab: Lab, program: str, version: str) -> DepsStep needs
             message: shorten("an error about a missing dependency entry could not be read: ${missing.unread[i]}", MAX_OUTPUT),
         })
     }
-    let step = DepsStep { root: state.root ?? "", manual_work: state.manual_work.clone() }
+    let step = DepsStep {
+        root: state.root ?? "",
+        manual_work: state.manual_work.clone(),
+        judged: !state.unanswered && deps_time_left(tool) > 0,
+    }
     for entry in state.added {
         step.added.push(AddedDep {
             file: state.manifests[entry.at].shown.clone(),
