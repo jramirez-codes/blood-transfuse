@@ -16,9 +16,10 @@ An upgrade runs a project's code and tests, and those can come from anywhere. Th
 - **Project code runs only in the `upgrade` job.** With the example workflow, that job's token can only read the repository.
   Each `blood` command, and each command of the `verify` setting, gets a small fixed environment without tokens, and its own home folder. This is not a sandbox: the
   code can use the network and whatever else the runner's user can reach.
-- **Only one step of the `upgrade` job gets its token.** It looks up the bot's branch and pull requests before any project code
-  runs, to skip a scheduled run that would only repeat itself. In private repositories that takes `pull-requests: read`. The step
-  that runs project code never gets a token.
+- **The step that runs project code never gets a token.** Two earlier steps of the `upgrade` job use the job's token, before any
+  project code runs. `actions/checkout` fetches the repository with it, and with `persist-credentials: false` doesn't keep it on
+  disk. Within blood-transfuse, only the step that looks up the bot's branch and pull requests gets it, to skip a scheduled run
+  that would only repeat itself. In private repositories that takes `pull-requests: read`.
 - **The `publish` job never runs project code and doesn't trust the results.** It gets the patch and the report, checks both,
   and refuses the whole patch if a file in it is outside the project, in `.git` or `.github`, a link or a submodule. It also
   refuses a report whose status says more than its contents, such as `clean` with failures or work left to do. The

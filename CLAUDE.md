@@ -97,8 +97,9 @@ Action only downloads its prebuilt binary and runs it.
 - A project's code and tests are untrusted. Every `blood` command gets a minimal environment
   with no tokens and a separate HOME.
 - The engine never adds `caps`, `allow_ffi`, `allow_callbacks`, `ffi` or a `Grant` to a project.
-- The job that runs project code has a read-only token, which only its preflight step gets, before any
-  project code runs. A separate job, which never runs project code, receives only the patch and report
+- The job that runs project code has a read-only token. In `action.yml` only the preflight step gets it, before
+  any project code runs. The workflow's checkout step uses it too, and must keep `persist-credentials: false`.
+  A separate job, which never runs project code, receives only the patch and report
   and opens the PR.
 - Treat the patch, the report and compiler output as untrusted in the publishing job: refuse
   paths outside the project, under `.git` or `.github`, and symlinks. Text put in a PR body

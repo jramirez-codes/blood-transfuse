@@ -99,8 +99,9 @@ complete, such as after a timeout or a failed download of packages, or when it c
 | `upgrade` | yes | `contents: read`, and `pull-requests: read` to see if a scheduled run can be skipped |
 | `publish` | never | `contents: write` for its branch, `pull-requests: write` for the pull request |
 
-In `upgrade`, the token goes only to the step that looks up the pull request, before any of your code runs. In a private
-repository that takes `pull-requests: read`. Without it, every scheduled run just does everything.
+In `upgrade`, blood-transfuse gives the token only to its step that looks up the pull request, before any of your code runs. In a
+private repository that takes `pull-requests: read`. Without it, every scheduled run just does everything. The checkout step uses
+the token too, but doesn't keep it, because the example sets `persist-credentials: false`.
 
 `publish` gets only the patch and the report, and trusts neither. It refuses the whole patch if a file in it is outside the
 project, in `.git` or `.github`, a link or a submodule.
