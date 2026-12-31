@@ -19,16 +19,19 @@ inputs:
   verify:
     description: The project's own commands, one per line, to run after blood check and blood test, before and after the upgrade
     default: ""
+  token:
+    description: Token that only looks up the bot's branch and pull requests, before any of the project's code runs. It needs no write access
+    default: ${{ github.token }}
   binary:
     description: For blood-transfuse's own repository, a built binary to use instead of a release
     default: ""
 outputs:
   results:
     description: Folder with the results
-    value: ${{ steps.run.outputs.results }}
+    value: ${{ steps.run.outputs.results || steps.preflight.outputs.results }}
   status:
-    description: up_to_date, clean, clean_with_advice or needs_work, or empty when it is not known
-    value: ${{ steps.run.outputs.status }}
+    description: up_to_date, clean, clean_with_advice, needs_work or unchanged, or empty when it is not known
+    value: ${{ steps.run.outputs.status || steps.preflight.outputs.status }}
 runs:
   using: composite
   steps:
@@ -64,14 +67,43 @@ runs:
         sha256sum -c --strict - <<< "$line"
         chmod +x "$name"
         echo "program=$PWD/$name" >> "$GITHUB_OUTPUT"
-    - name: Upgrade
-      id: run
+    # Before any project code runs, and the only step that gets the token
+    - name: Look for an earlier result
+      id: preflight
       shell: bash
       env:
         PROGRAM: ${{ steps.get.outputs.program }}
         PROJECT: ${{ inputs.project }}
         FROM: ${{ inputs.from }}
         TO: ${{ inputs.to }}
+        VERIFY: ${{ inputs.verify }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        OUT="$RUNNER_TEMP/blood-transfuse-results"
+        # Whatever goes wrong here, the full run goes ahead
+        said=$("$PROGRAM" preflight --out "$OUT" ${FROM:+"--from=$FROM"} ${TO:+"--to=$TO"} ${VERIFY:+"--verify=$VERIFY"} -- "$PROJECT") || exit 0
+        printf '%s\n' "$said"
+        last=${said##*$'\n'}
+        if [ "$last" = "status: unchanged" ]; then
+          echo "results=$OUT" >> "$GITHUB_OUTPUT"
+          echo "status=unchanged" >> "$GITHUB_OUTPUT"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat -- "$OUT/pr_body.md" >> "$GITHUB_STEP_SUMMARY" || echo "::warning::could not show the results on the run's page"
+          fi
+        elif [[ "$last" =~ ^to:\ ([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+          # So that a release published in between can't make the two steps disagree
+          echo "to=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Upgrade
+      id: run
+      if: steps.preflight.outputs.status != 'unchanged'
+      shell: bash
+      env:
+        PROGRAM: ${{ steps.get.outputs.program }}
+        PROJECT: ${{ inputs.project }}
+        FROM: ${{ inputs.from }}
+        TO: ${{ steps.preflight.outputs.to || inputs.to }}
         TIMEOUT: ${{ inputs.timeout }}
         VERIFY: ${{ inputs.verify }}
       run: |

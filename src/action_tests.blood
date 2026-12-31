@@ -6,10 +6,10 @@ const ACTION_BODY: str = r#"## Upgrade
 "double" and 'single' quotes, $HOME, $(id), `ticks`, 100% %s %d \n
 "#
 
-/// The script of the `Upgrade` step, as `action.yml` has it, without the YAML indentation.
-priv fn action_script() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
+/// The script of the step `id`, as `action.yml` has it, without the YAML indentation.
+priv fn action_script(id: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
     let text = std.sys.Fs.read_text("action.yml")?
-    let step = text.find("      id: run\n")?
+    let step = text.find("      id: $id\n")?
     let marker = "      run: |\n"
     let start = text.find_from(marker, step)? + marker.len()
     let script = ""
@@ -52,25 +52,29 @@ struct ActionRun {
     results: str
 }
 
-/// Runs the step's script in `dir` against the fake program there.
+/// Runs the Upgrade step's script in `dir` against the fake program there.
 priv fn action_run(dir: str, summary: Option<str>) -> ActionRun needs { Runner, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
-    put("$dir/upgrade.sh", action_script()?, 420)?
+    action_run_step(dir, "run", ["PROJECT=.", "FROM=", "TO=", "VERIFY="], summary)?
+}
+
+/// As `action_run`, for the step `id`, with `inputs` as the variables that come from the action's inputs.
+priv fn action_run_step(dir: str, id: str, inputs: Vec<str>, summary: Option<str>) -> ActionRun needs { Runner, std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.NotFound } {
+    put("$dir/step.sh", action_script(id)?, 420)?
     put("$dir/output", "", 420)?
     let env: Vec<str> = [
         "PATH=/usr/bin:/bin",
         "PROGRAM=$dir/program",
-        "PROJECT=.",
-        "FROM=",
-        "TO=",
         "TIMEOUT=20",
-        "VERIFY=",
         "RUNNER_TEMP=$dir/temp",
         "GITHUB_OUTPUT=$dir/output",
     ]
+    for input in inputs {
+        env.push(input.clone())
+    }
     if summary is .Some(path) {
         env.push("GITHUB_STEP_SUMMARY=$path")
     }
-    let ran = Runner.run(Request { argv: ["bash", "$dir/upgrade.sh"], cwd: dir.clone(), env: .Some(move env), timeout_s: 20 })
+    let ran = Runner.run(Request { argv: ["bash", "$dir/step.sh"], cwd: dir.clone(), env: .Some(move env), timeout_s: 20 })
     let .Exited(code) = ran.outcome else {
         assert false
         return ActionRun { code: 0, stdout: "", output: "", results: "" }
@@ -184,22 +188,155 @@ test "action: a summary that cannot be shown is only a warning" {
     }
 }
 
-test "action: both workflows skip the publish job when up to date" {
+test "action: preflight's unchanged gives the results, the status and the summary" {
+    provide { std.sys.Host, Runner.Live } {
+        let temp = std.r#test.TempDir.with_prefix("action")?
+        let dir = temp.path()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        action_fake(dir, status_text(.Unchanged, "out"), .Some(ACTION_BODY), 0)?
+        put("$dir/summary", ACTION_EARLIER, 420)?
+        let ran = action_run_step(dir, "preflight", ["PROJECT=."], .Some("$dir/summary"))?
+        assert ran.code == 0
+        assert ran.stdout == status_text(.Unchanged, "out")
+        assert ran.output == "results=${ran.results}\nstatus=unchanged\n"
+        let want = ACTION_EARLIER.clone()
+        want.push(ACTION_BODY)
+        assert std.sys.Fs.read_text("$dir/summary")? == want
+    }
+}
+
+test "action: a summary that preflight cannot show is only a warning" {
+    provide { std.sys.Host, Runner.Live } {
+        let temp = std.r#test.TempDir.with_prefix("action")?
+        let dir = temp.path()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        action_fake(dir, status_text(.Unchanged, "out"), .Some(ACTION_BODY), 0)?
+        std.sys.Fs.make_dir_all("$dir/summary")?
+        let ran = action_run_step(dir, "preflight", ["PROJECT=."], .Some("$dir/summary"))?
+        assert ran.code == 0
+        assert ran.stdout.contains("::warning::")
+        assert ran.output == "results=${ran.results}\nstatus=unchanged\n"
+    }
+}
+
+test "action: preflight passes on the version to upgrade to" {
+    provide { std.sys.Host, Runner.Live } {
+        let temp = std.r#test.TempDir.with_prefix("action")?
+        let dir = temp.path()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        action_fake(dir, "to: 0.0.28\n", .None, 0)?
+        let ran = action_run_step(dir, "preflight", ["PROJECT=."], .None)?
+        assert ran.code == 0
+        assert ran.output == "to=0.0.28\n"
+    }
+}
+
+test "action: any other last line of preflight gives no output" {
+    provide { std.sys.Host, Runner.Live } {
+        let said = [
+            "to: 1.2\n",
+            "to: 0.0.28; x\n",
+            "status: clean\n",
+            "to: 0.0.28\nand one more line\n",
+            "",
+        ]
+        for text in said {
+            let temp = std.r#test.TempDir.with_prefix("action")?
+            let dir = temp.path()
+            defer std.r#test.TempDir.close_quiet(move temp)
+            action_fake(dir, text, .Some(ACTION_BODY), 0)?
+            put("$dir/summary", "", 420)?
+            let ran = action_run_step(dir, "preflight", ["PROJECT=."], .Some("$dir/summary"))?
+            assert ran.code == 0
+            assert ran.output == ""
+            assert std.sys.Fs.read_text("$dir/summary")? == ""
+        }
+    }
+}
+
+test "action: a failed preflight leaves the full run to go ahead" {
+    provide { std.sys.Host, Runner.Live } {
+        for code in [1u64, 2] {
+            let temp = std.r#test.TempDir.with_prefix("action")?
+            let dir = temp.path()
+            defer std.r#test.TempDir.close_quiet(move temp)
+            action_fake(dir, status_text(.Unchanged, "out"), .Some(ACTION_BODY), code)?
+            put("$dir/summary", "", 420)?
+            let ran = action_run_step(dir, "preflight", ["PROJECT=."], .Some("$dir/summary"))?
+            assert ran.code == 0
+            assert ran.output == ""
+            assert std.sys.Fs.read_text("$dir/summary")? == ""
+        }
+    }
+}
+
+test "action: preflight gets the arguments of the upgrade" {
+    provide { std.sys.Host, Runner.Live } {
+        for given in [true, false] {
+            let temp = std.r#test.TempDir.with_prefix("action")?
+            let dir = temp.path()
+            defer std.r#test.TempDir.close_quiet(move temp)
+            put("$dir/program", "#!/bin/sh\nprintf '%s\\n' \"$$@\" > \"$$(dirname \"$$0\")/args\"\n", 493)?
+            let inputs: Vec<str> = if given {
+                ["PROJECT=-proj", "FROM=0.0.26", "TO=0.0.28", "VERIFY=blood build\n./check"]
+            } else {
+                ["PROJECT=-proj", "FROM=", "TO=", "VERIFY="]
+            }
+            let passed = if given { "--from=0.0.26\n--to=0.0.28\n--verify=blood build\n./check\n" } else { "" }
+
+            let upgrade = action_run_step(dir, "run", inputs, .None)?
+            assert upgrade.code == 0
+            let out = "--out\n${upgrade.results}\n"
+            assert std.sys.Fs.read_text("$dir/args")? == "--timeout\n20\n$out$passed--\n-proj\n"
+
+            let preflight = action_run_step(dir, "preflight", inputs, .None)?
+            assert preflight.code == 0
+            assert std.sys.Fs.read_text("$dir/args")? == "preflight\n$out$passed--\n-proj\n"
+        }
+    }
+}
+
+test "action: only preflight gets the token, and it can skip the upgrade" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("action.yml")?
+        assert text.split("inputs.token").len() == 2
+        let token = text.find("inputs.token")?
+        let preflight = text.find("      id: preflight\n")?
+        let upgrade = text.find("    - name: Upgrade\n")?
+        assert preflight < token
+        assert token < upgrade
+        let step = text[upgrade..text.len()]
+        assert step.contains("      id: run\n      if: steps.preflight.outputs.status != 'unchanged'\n")
+        assert step.contains(r"        TO: ${{ steps.preflight.outputs.to || inputs.to }}")
+    }
+}
+
+test "action: both workflows skip the publish job when there is nothing to publish" {
     provide { std.sys.Host } {
         for path in [".github/workflows/blood-transfuse.yml", "examples/blood-transfuse.yml"] {
             let lines = std.sys.Fs.read_text(path)?.lines()
             let outputs: u64 = 0
             let skips: u64 = 0
+            let pulls: u64 = 0
+            let contents: u64 = 0
             for line in lines {
                 if line == r"      status: ${{ steps.engine.outputs.status }}" {
                     outputs += 1
                 }
-                if line == "    if: needs.upgrade.outputs.status != 'up_to_date'" {
+                if line == "    if: needs.upgrade.outputs.status != 'up_to_date' && needs.upgrade.outputs.status != 'unchanged'" {
                     skips += 1
+                }
+                if line == "      pull-requests: read" {
+                    pulls += 1
+                }
+                if line == "      contents: read" {
+                    contents += 1
                 }
             }
             assert outputs == 1
             assert skips == 1
+            assert pulls == 1
+            assert contents == 1
         }
     }
 }

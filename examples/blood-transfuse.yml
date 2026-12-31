@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 160
     permissions:
       contents: read
+      # For private repositories: to skip a scheduled run that would only repeat what the pull request has
+      pull-requests: read
     outputs:
       status: ${{ steps.engine.outputs.status }}
     steps:
@@ -43,7 +45,7 @@ jobs:
   publish:
     needs: upgrade
     # Nothing to publish. Without a status it runs, and checks the results itself
-    if: needs.upgrade.outputs.status != 'up_to_date'
+    if: needs.upgrade.outputs.status != 'up_to_date' && needs.upgrade.outputs.status != 'unchanged'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
