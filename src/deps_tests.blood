@@ -545,6 +545,49 @@ test "deps: a check without a readable answer is not judged" {
     }
 }
 
+test "deps: a step with a run that could work the next time is not judged" {
+    provide { EngineTest } {
+        let t = std.r#test.TempDir.with_prefix("deps")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        // What the compiler is asked, and how it fails then.
+        let cases: Vec<(str, str)> = [
+            ("--json pkg update", r#"echo '{"ok":false,"error":"could not reach github.com"}'; exit 1"#),
+            ("--json pkg update", "exit 1"),
+            ("--json pkg info a", "exit 1"),
+            ("--json pkg info toml", r#"echo '{"ok":false,"error":"could not reach github.com"}'; exit 1"#),
+            ("--json pkg info toml", r"kill -9 $$"),
+            ("--json pkg info toml", "echo nonsense; exit 0"),
+            ("--json pkg search", "exit 1"),
+        ]
+        for i in 0..cases.len() {
+            match cases[i] {
+                (asked, answer) => {
+                    let b = deps_bench("${t.path()}/$i", "", "a a toml deps\n")?
+                    on(b, "0.0.10", "pkg", "if [ \"$$*\" = \"$asked\" ]; then $answer; fi\n$DEPS_PKG")?
+                    let step = deps_step(b)?
+                    assert step.added.is_empty() && step.manual_work.len() == 1 && !step.judged
+                }
+            }
+        }
+        // Only the first question, which is where the workspace of a member starts.
+        let b = deps_member_bench("${t.path()}/root", "a a toml deps\n")?
+        on(b, "0.0.10", "pkg", "if [ ! -f \"$$here/asked\" ]; then : > \"$$here/asked\"; exit 1; fi\n$DEPS_PKG")?
+        let step = deps_step(b)?
+        assert step.added.is_empty() && !step.judged
+    }
+}
+
+test "deps: a cycle that the new entry would make is judged" {
+    provide { EngineTest } {
+        let t = std.r#test.TempDir.with_prefix("deps")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = deps_bench(t.path(), "", "a a toml deps\n")?
+        on(b, "0.0.10", "cycle", "a toml\n")?
+        let step = deps_step(b)?
+        assert step.added.is_empty() && step.manual_work[0].message.contains("dependency cycle") && step.judged
+    }
+}
+
 test "deps: a step whose time ran out is not judged" {
     provide { EngineTest } {
         let t = std.r#test.TempDir.with_prefix("deps")?

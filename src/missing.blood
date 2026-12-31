@@ -188,6 +188,20 @@ pub fn update_refusal(ran: Ran) -> str {
     missing_line(why)
 }
 
+/// Whether a failed `blood pkg update` asks for powers. Any other failure can be the network's fault.
+pub fn wants_powers(ran: Ran) -> bool {
+    if ran.outcome is .Exited(_) {
+        let parsed: Option<std.json.Value> = judge_json(ran.stdout)
+        if parsed is .Some(result) { return missing_wants_powers(result) }
+    }
+    false
+}
+
+priv fn missing_wants_powers(result: std.json.Value) -> bool {
+    if judge_text(result, "code") != .Some("authority_required") { return false }
+    if result.get_view("required") is .Some(required) { required.is_array() } else { false }
+}
+
 /// `why` on one line of at most `MISSING_REFUSAL_BYTES`.
 priv fn missing_line(why: str) -> str {
     let line = why.replace("\n", " ").replace("\r", " ")
@@ -265,7 +279,7 @@ priv fn missing_refused(stdout: [u8], code: u64) -> str {
     let failed = "blood pkg update failed with exit code $code"
     let parsed: Option<std.json.Value> = judge_json(stdout)
     let .Some(result) = parsed else { return failed }
-    if judge_text(result, "code") is .Some(kind) && kind == "authority_required" && result.get_view("required") is .Some(required) && required.is_array() {
+    if missing_wants_powers(result) && result.get_view("required") is .Some(required) {
         let asked: Vec<str> = []
         for i in 0..required.len() {
             if required.at_view(i) is .Some(package) {
