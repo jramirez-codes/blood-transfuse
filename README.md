@@ -85,7 +85,8 @@ then those of the run that wrote it.
 **A daily run that would only repeat itself is skipped**: it downloads no compilers and runs none of your code. That is so after
 you closed the pull request to refuse the upgrade, and while it is open and nothing that decides its content has changed: your
 default branch, both Blood versions, the version of blood-transfuse, `project` and `verify`. The run's page says why and names
-the pull request. A run that you start by hand always does everything. So does a scheduled one when the last result was not
+the pull request. A run that you start under **Actions → Blood upgrade → Run workflow** always does everything. **Re-run jobs** on
+a scheduled run doesn't: that still counts as scheduled. A scheduled run also does everything when the last result was not
 complete, such as after a timeout or a failed download of packages, or when it can't look up the pull request.
 
 - **To refuse an upgrade**, close its pull request and keep the branch. The next Blood version gets a new pull request.
