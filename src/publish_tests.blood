@@ -1001,3 +1001,89 @@ test "publish: repository names" {
     for good in ["o/r", "My-Org/a.b_c", "o/.github"] { assert is_repo_name(good) }
     for bad in ["", "o", "o/", "/r", "o/r/x", "o/..", "o/r?x", "o/r x", "o/r\n", "ö/r"] { assert !is_repo_name(bad) }
 }
+
+/// Rewrites the `key` of the results, as the job that runs the project's code could.
+priv fn publish_set_key(b: Bench, key: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, EngineError } {
+    let path = std.path.join(b.options.out, "report.json")
+    let report = parse_report(std.sys.Fs.read_text(path)?)?
+    report.key = key.clone()
+    std.sys.write_text(path, report_json(report))?
+}
+
+test "publish: the pull request has the key of the run" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("publish")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        upgraded(b)?
+        let commit: str = github_git(b, ["rev-parse", "main"]).trim().clone()
+        assert publish(b)? == OPENED
+        let key = run_key(commit, Upgrade { from: "0.0.9", to: "0.0.10" }, ".", [])
+        let body: str = newest(b)?.body.clone()
+        assert body.contains(key_line(key))
+        assert find_key(body) == .Some(key)
+    }
+}
+
+test "publish: a key that is none is left out of the pull request" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("publish")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let bad: Vec<str> = [
+            std.text.repeat("A", 64),
+            std.text.repeat("a", 63),
+            "x --> <!-- blood-transfuse from=1 to=2 status=clean commit=3 -->",
+        ]
+        for i in 0..bad.len() {
+            let b = bench("${t.path()}/$i", "", PACKAGE)?
+            upgraded(b)?
+            publish_set_key(b, bad[i])?
+            assert publish(b)? == OPENED
+            let body: str = newest(b)?.body.clone()
+            assert !body.contains("blood-transfuse-key")
+            assert find_marker(body) == .Some(Marker { from: "0.0.9", to: "0.0.10", status: "clean", commit: bot_commit(b) })
+        }
+    }
+}
+
+test "publish: a key that is missing or another one is not news" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("publish")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        upgraded(b)?
+        assert publish(b)? == OPENED
+        let made = newest(b)?
+        let key = find_key(made.body) ?? ""
+        assert key != ""
+        let other = std.text.repeat("0", 64)
+        for body in [made.body.replace("${key_line(key)}\n\n", ""), made.body.replace(key, other)] {
+            assert body != made.body
+            let changed = Pull { body: body.clone(), ..made.clone() }
+            change_newest(b, changed)
+            let _ = writes(b)
+            assert publish(b)? == "Pull request #7 is up to date already."
+            assert writes(b) == "" && newest(b)? == changed
+        }
+    }
+}
+
+test "publish: a run that was skipped is not published, without asking GitHub" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("publish")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        let report = Report {
+            status: .Unchanged,
+            from: "0.0.9",
+            to: "0.0.10",
+            project: ".",
+            repeated: .Some(Repeated { pull: 7, closed: false }),
+        }
+        std.sys.Fs.make_dir_all(b.options.out)?
+        std.sys.write_text(std.path.join(b.options.out, "report.json"), report_json(report))?
+        std.sys.write_text(std.path.join(b.options.out, "changes.patch"), "")?
+        assert publish_with(b, b.repo, "", "")? == "The upgrade was not run again, so there is nothing to publish."
+        assert !std.sys.Fs.exists("${b.dir}/calls")?
+    }
+}

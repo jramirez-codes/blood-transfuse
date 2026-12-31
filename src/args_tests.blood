@@ -184,3 +184,29 @@ test "args: the help describes --verify" {
     assert HELP.contains("\n  --verify COMMANDS  the project's own commands, one per line,")
     assert HELP.contains("time limit for each blood or verify command")
 }
+
+test "args: preflight takes what a run takes" {
+    assert args_outcome(["preflight"]) == "preflight . from=- to=- out=.blood-transfuse timeout=900 toolchains=-"
+    let args: Vec<str> = ["preflight", "--from", "0.0.25", "--to=0.0.26", "--out", "o", "--timeout", "60", "--toolchains", "tc", "proj"]
+    assert args_outcome(args) == "preflight proj from=0.0.25 to=0.0.26 out=o timeout=60 toolchains=tc"
+    assert args_outcome(["./preflight"]) == "./preflight from=- to=- out=.blood-transfuse timeout=900 toolchains=-"
+    assert args_outcome(["preflight", "--help"]) == "help"
+}
+
+test "args: preflight refuses wrong usage" {
+    assert args_outcome(["preflight", "--nope"]) == "error: unknown option \"--nope\""
+    assert args_outcome(["preflight", "--results", "r"]) == "error: unknown option \"--results\""
+    assert args_outcome(["preflight", "a", "b"]) == "error: only one project folder can be given"
+    assert args_outcome(["preflight", "--to"]) == "error: --to needs a value"
+    assert args_outcome(["proj", "preflight"]) == "error: only one project folder can be given"
+}
+
+test "args: an error of preflight stays one line" {
+    let said = args_outcome(["preflight", "--from=1\n::error::x"])
+    assert said.starts_with("error: ") && said.contains("::error::x")
+    assert !said.contains("\n") && !said.contains("\r")
+}
+
+test "args: the help describes preflight" {
+    assert HELP.contains("\n       blood-transfuse preflight [the same as above]\n")
+}

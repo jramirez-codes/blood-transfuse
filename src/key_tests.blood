@@ -1,0 +1,140 @@
+namespace transfuse
+
+const KEY_COMMIT: str = "0123456789abcdef0123456789abcdef01234567"
+const KEY_A: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const KEY_B: str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
+priv fn key_of(commit: str, from: str, to: str, project: str, verify: str) -> str fails { UsageError } {
+    let upgrade = Upgrade { from: from.clone(), to: to.clone() }
+    run_key(commit, upgrade, project, parse_verify(verify)?)
+}
+
+priv fn key_found(body: str) -> str {
+    find_key(body) ?? "none"
+}
+
+priv fn key_marker() -> str {
+    marker_line(Marker { from: "0.0.9", to: "0.0.10", status: "clean", commit: KEY_COMMIT.clone() })
+}
+
+test "key: a run's key is 64 lower-case hex digits, the same every time" {
+    let key = key_of(KEY_COMMIT, "0.0.9", "0.0.10", ".", "make test")?
+    assert key.len() == 64 && is_key(key)
+    assert std.text.ascii_lower_str(key) == key
+    assert key_of(KEY_COMMIT, "0.0.9", "0.0.10", ".", "make test")? == key
+}
+
+test "key: everything that decides an upgrade changes it" {
+    let base = key_of(KEY_COMMIT, "0.0.9", "0.0.10", ".", "make a\nmake b")?
+    for other in [
+        key_of("1123456789abcdef0123456789abcdef01234567", "0.0.9", "0.0.10", ".", "make a\nmake b")?,
+        key_of(KEY_COMMIT, "0.0.8", "0.0.10", ".", "make a\nmake b")?,
+        key_of(KEY_COMMIT, "0.0.9", "0.0.11", ".", "make a\nmake b")?,
+        key_of(KEY_COMMIT, "0.0.9", "0.0.10", "sub", "make a\nmake b")?,
+        key_of(KEY_COMMIT, "0.0.9", "0.0.10", ".", "make a\nmake b\nmake c")?,
+        key_of(KEY_COMMIT, "0.0.9", "0.0.10", ".", "make b\nmake a")?,
+        key_of(KEY_COMMIT, "0.0.9", "0.0.10", ".", "make a make b")?,
+        key_of(KEY_COMMIT, "0.0.9", "0.0.10", ".", "")?,
+    ] {
+        assert other != base && is_key(other)
+    }
+}
+
+test "key: a project's name can't pass for a command" {
+    let split = key_of(KEY_COMMIT, "0.0.9", "0.0.10", "sub", "make")?
+    for project in ["sub make", "sub\nmake", "submake", "sub\",\"make", "sub,make"] {
+        assert key_of(KEY_COMMIT, "0.0.9", "0.0.10", project, "")? != split
+    }
+}
+
+test "key: what is a key" {
+    assert is_key(KEY_A) && is_key(KEY_B)
+    let short: str = KEY_A[..63].clone()
+    for bad in [
+        short.clone(),
+        "${KEY_A}0",
+        std.text.ascii_upper_str(KEY_A),
+        "${short}g",
+        "${KEY_A}\n",
+        "${short}\n",
+        "",
+    ] {
+        assert !is_key(bad)
+    }
+}
+
+test "key: it is found right before the marker" {
+    let line = key_line(KEY_A)
+    let marker = key_marker()
+    assert key_found("text\n\n$line\n\n$marker") == KEY_A
+    assert key_found("text\r\n\r\n$line\r\n\r\n$marker\r\n") == KEY_A
+    assert key_found("Mine first.\n\n$line\n\n$marker\n\nAnd mine after.") == KEY_A
+}
+
+test "key: elsewhere, or a bad one, it is not found" {
+    let line = key_line(KEY_A)
+    let marker = key_marker()
+    let short: str = KEY_A[..63].clone()
+    for body in [
+        "text\n\n$marker",
+        "text\n\n$line",
+        "text\n\n$marker\n\n$line",
+        "$line\n\nwords in between\n\n$marker",
+        "${key_line(short)}\n\n$marker",
+        "${key_line(std.text.ascii_upper_str(KEY_A))}\n\n$marker",
+        "${key_line("${KEY_A}0")}\n\n$marker",
+        "<!-- blood-transfuse-key $KEY_A\n\n$marker",
+        "",
+    ] {
+        assert key_found(body) == "none"
+    }
+}
+
+test "key: the marker reads the same with and without the key line" {
+    let marker = key_marker()
+    let found = find_marker("text\n\n$marker")
+    assert found.is_some()
+    assert find_marker("text\n\n${key_line(KEY_A)}\n\n$marker") == found
+}
+
+test "key: with two markers only the key before the last one counts" {
+    let marker = key_marker()
+    let a = key_line(KEY_A)
+    let b = key_line(KEY_B)
+    assert key_found("$a\n\n$marker\n\n$b\n\n$marker") == KEY_B
+    assert key_found("$a\n\n$marker\n\nquoted\n\n$marker") == "none"
+}
+
+test "key: a report with everything judged" {
+    assert all_judged(results_test_clean())
+
+    let failed = results_test_clean()
+    results_test_end(mut failed, 7, .Some(1), false)
+    failed.failures.new.push(Failure { command: "check", detail: "exit 1" })
+    assert all_judged(failed)
+}
+
+test "key: a report that asks for another try" {
+    let unbased = results_test_clean()
+    unbased.no_baseline = "it timed out"
+    assert !all_judged(unbased)
+
+    let unjudged = results_test_clean()
+    unjudged.failures.not_judged.push(Failure { command: "check", detail: "" })
+    assert !all_judged(unjudged)
+
+    for outcome in ["timed_out", "could_not_run", "signalled"] {
+        for i in 0..results_test_clean().commands.len() {
+            let report = results_test_clean()
+            report.commands[i].outcome = outcome.clone()
+            assert !all_judged(report)
+        }
+    }
+
+    // 3 and 4 are the upgrade's `pkg update` and `pkg fetch`.
+    for i in [3u64, 4u64] {
+        let report = results_test_clean()
+        results_test_end(mut report, i, .Some(1), false)
+        assert !all_judged(report)
+    }
+}

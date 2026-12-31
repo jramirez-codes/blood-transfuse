@@ -588,3 +588,15 @@ test "report: without own commands nothing is said about them" {
         assert !body.contains("verify") && !body.contains("own commands")
     }
 }
+
+test "report: an upgrade that an open pull request has already" {
+    let report = report_sample(.Unchanged)
+    report.repeated = .Some(Repeated { pull: 12, closed: false })
+    assert pr_body(report) == "Nothing was run: pull request #12 already has the result of the upgrade from Blood 0.0.25 to 0.0.26, and nothing that decides it has changed. Start the workflow by hand to run it anyway."
+}
+
+test "report: an upgrade that was refused by closing its pull request" {
+    let report = report_sample(.Unchanged)
+    report.repeated = .Some(Repeated { pull: 12, closed: true })
+    assert pr_body(report) == "Nothing was run: pull request #12 for the upgrade from Blood 0.0.25 to 0.0.26 was closed without merging it. Reopen it, or delete the branch $BOT_BRANCH to get a new one."
+}

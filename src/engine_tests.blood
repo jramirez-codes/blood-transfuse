@@ -348,3 +348,75 @@ test "engine: exit statuses" {
         assert run_cli(["/no/such/folder", "--from", "0.0.9", "--to", "0.0.10", "--out", out]) == 1
     }
 }
+
+/// The key that a run of `b` with these commands should have.
+priv fn engine_key(b: Bench, verify: Vec<VerifyCommand>) -> str needs { Runner } {
+    let commit: str = bench_git(b.repo, ["rev-parse", "HEAD"]).trim().clone()
+    run_key(commit, Upgrade { from: "0.0.9", to: "0.0.10" }, ".", verify)
+}
+
+test "engine: a run where all was judged has a key, the same the next time" {
+    provide { EngineTest } {
+        let t = std.r#test.TempDir.with_prefix("engine")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        let key = engine_key(b, [])
+        let clean = run_upgrade(b.options)?
+        assert clean.status == .Clean && clean.key == key
+        assert result(b, "report.json")?.contains("\"key\": \"$key\"")
+        assert run_upgrade(b.options)?.key == key
+
+        on(b, "0.0.10", "test", "tests '\"Failed\"'")?
+        let failing = run_upgrade(b.options)?
+        assert names(failing.failures.new) == "test:app.one"
+        assert failing.key == key
+        assert result(b, "report.json")?.contains("\"key\": \"$key\"")
+    }
+}
+
+test "engine: the project's own commands are part of the key" {
+    provide { EngineTest } {
+        let t = std.r#test.TempDir.with_prefix("engine")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        let without: str = run_upgrade(b.options)?.key.clone()
+        b.options.verify = parse_verify("true")?
+        let with = run_upgrade(b.options)?
+        assert with.key == engine_key(b, b.options.verify)
+        assert with.key != without
+    }
+}
+
+test "engine: no key when something was not judged" {
+    provide { EngineTest } {
+        let t = std.r#test.TempDir.with_prefix("engine")?
+        defer std.r#test.TempDir.close_quiet(move t)
+
+        let slow = bench("${t.path()}/slow", "", PACKAGE)?
+        slow.options.timeout_s = 1
+        on(slow, "0.0.10", "test", "sleep 30")?
+        let timed = run_upgrade(slow.options)?
+        assert timed.commands[8].outcome == "timed_out" && timed.key == ""
+        assert result(slow, "report.json")?.contains("\"key\": \"\"")
+
+        let offline = bench("${t.path()}/offline", "", PACKAGE)?
+        on(offline, "0.0.10", "pkg", r#"[ "$2" = update ] && exit 1; true"#)?
+        let unfetched = run_upgrade(offline.options)?
+        assert !unfetched.commands[3].ok && unfetched.key == ""
+
+        let unbased = bench("${t.path()}/unbased", "", PACKAGE)?
+        packages_first(unbased, "0.0.9", "stop '$WRONG_LOCK'")?
+        let report = run_upgrade(unbased.options)?
+        assert report.no_baseline != "" && report.key == ""
+    }
+}
+
+test "engine: an up to date project has no key" {
+    provide { EngineTest } {
+        let t = std.r#test.TempDir.with_prefix("engine")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE.replace("0.0.9", "0.0.10"))?
+        let report = run_upgrade(b.options)?
+        assert report.status == .UpToDate && report.key == ""
+    }
+}
