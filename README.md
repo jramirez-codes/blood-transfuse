@@ -88,6 +88,8 @@ default branch, both Blood versions, the version of blood-transfuse, `project` a
 the pull request. A run that you start under **Actions → Blood upgrade → Run workflow** always does everything. **Re-run jobs** on
 a scheduled run doesn't: that still counts as scheduled. A scheduled run also does everything when the last result was not
 complete, such as after a timeout or a failed download of packages, or when it can't look up the pull request.
+After such an incomplete result, scheduled runs stay full ones until the pull request is next updated, even when a later run is
+complete but finds nothing new to write.
 
 - **To refuse an upgrade**, close its pull request and keep the branch. The next Blood version gets a new pull request.
 - **To get a new pull request** for the same version, delete the branch `blood-transfuse/upgrade`. The next run starts over.
