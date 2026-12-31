@@ -29,6 +29,7 @@ CI runs the same four commands on every pull request, and checks the workflow fi
 | `main.blood` | the program's start and exit status |
 | `src/` | the program; tests are in the `*_tests.blood` files |
 | `src/engine.blood` | the upgrade: the first job |
+| `src/preflight.blood` | the look before the first job's upgrade: whether a scheduled run would only repeat one |
 | `src/publish.blood` | the pull request: the second job |
 | `action.yml`, `publish/action.yml` | the two actions, which download the program and run it |
 | `examples/` | the workflow that users copy |

@@ -81,6 +81,12 @@ the open one. The pull request is a draft while something needs work. The run's 
 there is nothing to publish, and the full results are in its artifacts. As long as
 neither the upgrade, its result nor your default branch changes, it leaves the pull request as you left it.
 
+**A daily run that would only repeat itself is skipped**: it downloads no compilers and runs none of your code. That is so after
+you closed the pull request to refuse the upgrade, and while it is open and nothing that decides its content has changed: your
+default branch, both Blood versions, the version of blood-transfuse, `project` and `verify`. The run's page says why and names
+the pull request. A run that you start by hand always does everything. So does a scheduled one when the last result was not
+complete, such as after a timeout or a failed download of packages, or when it can't look up the pull request.
+
 - **To refuse an upgrade**, close its pull request and keep the branch. The next Blood version gets a new pull request.
 - **To get a new pull request** for the same version, delete the branch `blood-transfuse/upgrade`. The next run starts over.
   To go on with the closed one, reopen it.
@@ -89,8 +95,11 @@ neither the upgrade, its result nor your default branch changes, it leaves the p
 
 | Job | Runs your code | Permissions |
 |---|---|---|
-| `upgrade` | yes | `contents: read` |
+| `upgrade` | yes | `contents: read`, and `pull-requests: read` to see if a scheduled run can be skipped |
 | `publish` | never | `contents: write` for its branch, `pull-requests: write` for the pull request |
+
+In `upgrade`, the token goes only to the step that looks up the pull request, before any of your code runs. In a private
+repository that takes `pull-requests: read`. Without it, every scheduled run just does everything.
 
 `publish` gets only the patch and the report, and trusts neither. It refuses the whole patch if a file in it is outside the
 project, in `.git` or `.github`, a link or a submodule.
@@ -98,7 +107,9 @@ project, in `.git` or `.github`, a link or a submodule.
 **Already set it up?** Your workflow file is your own copy, so it doesn't change with a new version. To skip the `publish` job when
 the project is up to date, copy the new [example](examples/blood-transfuse.yml) again and put your own changes back. It adds
 `outputs` to the `upgrade` job and an `if` to `publish`. It takes a release newer than 0.3.1: with an older one there is no status,
-and `publish` runs each time, as before.
+and `publish` runs each time, as before. The new example also gives `upgrade` the permission `pull-requests: read`, and skips
+`publish` after a run that was skipped itself. No run is skipped for an open pull request from an older version until the
+pull request is updated.
 
 **Your other workflows wait for you.** For a pull request made with the default token, GitHub creates the `pull_request` runs
 but holds them until someone with write access clicks **Approve workflows to run**. Workflows for pushes and other events
@@ -169,6 +180,7 @@ upgrade. A pin saves you that.
 | `from`, `to` | engine | the pin, and the latest stable release |
 | `timeout` | engine | 900 seconds for each `blood` or `verify` command |
 | `verify` | engine | none: [your own commands](#your-own-commands), one per line |
+| `token` | engine | the workflow's own token. It only reads the bot's branch and pull requests, so never give it one that can write |
 | `results` | publish | none, it is required |
 | `token` | publish | the workflow's own token |
 
@@ -179,9 +191,9 @@ The first action has two outputs:
 | Output | Value |
 |---|---|
 | `results` | the folder with the results |
-| `status` | the [status](#run-it): `up_to_date`, `clean`, `clean_with_advice` or `needs_work`. Empty when it is not known |
+| `status` | the [status](#run-it): `up_to_date`, `clean`, `clean_with_advice`, `needs_work` or `unchanged`. Empty when it is not known |
 
-The example skips `publish` only for `up_to_date`. With an empty status it runs, and checks the results itself as always.
+The example skips `publish` only for `up_to_date` and `unchanged`. With an empty status it runs, and checks the results itself as always.
 
 #### Time limits
 
@@ -196,7 +208,8 @@ leaves no report.
 
 - One project per repository, on github.com, and only from the default branch.
 - Linux runners on x86_64 or arm64 with Ubuntu 24.04 or newer. GitHub's own have all it needs. A self-hosted one needs `git`,
-  `curl` and Clang 16 or newer for `upgrade`, and `git`, `curl`, `gh` and `prlimit` for `publish`.
+  `curl` and Clang 16 or newer for `upgrade`, and `git`, `curl`, `gh` and `prlimit` for `publish`. `upgrade` also uses `gh` to see
+  if a scheduled run can be skipped: without it, the full run goes ahead.
 - If your repository or organization only allows chosen actions, allow `jramirez-codes/blood-transfuse**@*` and
   `actions/*`.
 - Submodules are empty in the copy that it upgrades, so a project that needs them to build can't be judged.
@@ -274,9 +287,11 @@ is one of these, and the last line it prints is `status: ` and the same word:
 | `clean` | every step worked, check, tests and your own commands pass, nothing is left to do | ready |
 | `clean_with_advice` | the same, and there is advice to read | ready |
 | `needs_work` | something failed, was not judged or is left to do by hand | draft |
+| `unchanged` | only from `preflight`: nothing was run, because it would repeat an upgrade that is published or was refused | stays as it is |
 
 The project's code and tests run on your machine, without your environment variables but not in a sandbox.
-`blood-transfuse publish [PROJECT_DIR] [--results DIR]` is the second job's command, see `blood-transfuse --help`.
+`blood-transfuse publish [PROJECT_DIR] [--results DIR]` is the second job's command. `blood-transfuse preflight`, with the options
+of an upgrade, is what finds out if a scheduled run can be skipped. See `blood-transfuse --help`.
 
 A compiler that is already in the `--toolchains` folder is used without checking it again. The project's code runs as the
 same user and could have changed it, so don't keep that folder between projects you don't trust.
