@@ -29,6 +29,11 @@ An upgrade runs a project's code and tests, and those can come from anywhere. Th
   needs them is left for you.
 - **Downloads are checked.** Compilers and the program itself come over HTTPS and must match the release's
   `SHA256SUMS.txt`. That finds a damaged or swapped file, not a release that was itself tampered with.
+- **It uses unaudited cryptography for SHA-256 only.** Blood's `std.crypto` has not been audited. It is used to compare a
+  downloaded compiler with the release's public checksum, and to make the key that lets a repeated scheduled run be skipped.
+  It protects no secrets. HTTPS is left to the system's `curl`, `git` and `gh`.
+- **Programs are started without a shell**, from an argument list and with a time limit. The README
+  [lists them](README.md#programs-it-starts).
 
 These checks limit where a patch can write, not what it says. Hostile project code could still change the patch or the
 report, so read the pull request before you merge it, also when it says that everything passes.

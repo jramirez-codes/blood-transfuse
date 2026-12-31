@@ -307,6 +307,20 @@ It downloads the old and the new compiler at the same time. If one download fail
 A compiler that is already in the `--toolchains` folder is used without checking it again. The project's code runs as the
 same user and could have changed it, so don't keep that folder between projects you don't trust.
 
+### Programs it starts
+
+blood-transfuse has to start other programs. Each is started from an argument list, never through a shell, and with a time limit:
+
+| Program | For |
+|---|---|
+| `blood` | the old and the new compiler, which also build and run your project's tests |
+| [your own commands](#your-own-commands) | only what you give with `verify` |
+| `git` | the copy of your project, the patch and the bot's branch |
+| `curl` | finding and downloading Blood releases, over HTTPS only |
+| `gh` | the bot's pull request, only in `preflight` and `publish` |
+| `prlimit` | the memory limit of `git apply`, only in `publish` |
+| `chmod` | making its own temporary folder deletable |
+
 ### Missing dependency entries
 
 Blood 0.0.26 refuses references to packages that `package.blood` doesn't list. The step adds `Dep { name: "x" }` for a
