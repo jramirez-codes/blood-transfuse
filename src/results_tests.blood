@@ -531,3 +531,73 @@ test "results: a result of an own command that does not fit is refused" {
     results_test_end(mut clean, 10, .Some(1), false)
     assert results_test_refused(clean) == "report.json is not usable: its status does not match its contents"
 }
+
+priv fn results_test_unchanged() -> Report {
+    Report { status: .Unchanged, from: "0.0.9", to: "0.0.10", project: ".", repeated: .Some(Repeated { pull: 7, closed: false }) }
+}
+
+test "results: a run that would repeat a pull request is accepted" {
+    assert results_test_refused(results_test_unchanged()) == ""
+    let closed = results_test_unchanged()
+    closed.repeated = .Some(Repeated { pull: 7, closed: true })
+    assert results_test_refused(closed) == ""
+}
+
+test "results: unchanged and a repeated pull request only go together" {
+    let why = "report.json is not usable: a pull request that it would repeat goes with the status unchanged, and only with that"
+    let none = results_test_unchanged()
+    none.repeated = .None
+    assert results_test_refused(none) == why
+
+    for base in [results_test_clean(), results_test_current()] {
+        let other = base.clone()
+        other.repeated = .Some(Repeated { pull: 7, closed: false })
+        assert results_test_refused(other) == why
+    }
+}
+
+test "results: an unchanged result that lists work is refused" {
+    let same = results_test_unchanged()
+    same.from = "0.0.10"
+    assert results_test_refused(same) == "report.json is not usable: `from` is not older than `to`"
+    same.from = "0.0.11"
+    assert results_test_refused(same) == "report.json is not usable: `from` is not older than `to`"
+
+    let work = "report.json is not usable: it says unchanged, but lists work"
+    let command = results_test_unchanged()
+    command.commands.push(results_test_command(.Before, "check"))
+    assert results_test_refused(command) == work
+
+    let keyed = results_test_unchanged()
+    keyed.key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    assert results_test_refused(keyed) == work
+
+    let advised = results_test_unchanged()
+    advised.advice.push(Advice { symbol: "s", message: "m", count: 1, places: [] })
+    assert results_test_refused(advised) == work
+
+    let held = results_test_unchanged()
+    held.pin_held = true
+    assert results_test_refused(held) == work
+
+    let linted = results_test_unchanged()
+    linted.lint_unapplied = 1
+    assert results_test_refused(linted) == work
+}
+
+test "results: an unchanged result with a patch is refused" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r")?
+        results_test_write("/r", "report.json", report_json(results_test_unchanged()))?
+        results_test_write("/r", "changes.patch", "")?
+        assert results_test_read("/r") == ""
+        results_test_write("/r", "changes.patch", "x\n")?
+        assert results_test_read("/r") == "report.json says unchanged, but changes.patch is not empty"
+    }
+}
+
+test "results: a clean result with a key that is none is still accepted" {
+    let report = results_test_clean()
+    report.key = "x --> not a key"
+    assert results_test_refused(report) == ""
+}
