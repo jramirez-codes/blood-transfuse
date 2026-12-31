@@ -274,8 +274,8 @@ priv fn upgrade_in(work: str, options: Options, checkout: Checkout, out: str) ->
     if !options.verify.is_empty() && toolchains.contains(":") {
         fail UsageError { message: "the toolchains folder $toolchains has a \":\" in its name, so --verify can't put the compiler on PATH" }
     }
-    let old = ensure_toolchain(toolchains, from)?
-    let new = ensure_toolchain(toolchains, to)?
+    let programs = ensure_toolchains(toolchains, [from.clone(), to.clone()])?
+    let (old, new) = (programs[0].clone(), programs[1].clone())
 
     // Every copy has an empty HOME, and without the packages `check` and `test` stop before the code.
     let deadline_ns = std.sys.Clock.now() + options.timeout_s * NS_PER_SECOND

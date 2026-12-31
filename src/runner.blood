@@ -12,32 +12,69 @@ pub struct Request {
 /// Runs programs. Never fails: a program that could not run is a result too.
 pub service Runner {
     fn run(request: Request) -> Ran;
+    /// Runs every request, at most `width` of them at once, and gives the results in the order of
+    /// `requests`. A layer that doesn't say how runs them one after the other.
+    fn run_all(requests: Vec<Request>, width: u64) -> Vec<Ran> {
+        let all: Vec<Ran> = []
+        for request in requests { all.push(Runner.run(request)) }
+        all
+    }
 }
 
 const NS_PER_SECOND: u64 = 1_000_000_000
 
-/// Real processes. Each leads its own process group, and a timeout kills all of the group.
+/// Real processes. Each leads its own process group, and a timeout kills all of the group. That holds with
+/// `run_all` too: every program there has its own group and its own timeout.
 pub layer Runner.Live: Runner needs { std.sys.Process } {
     fn run(request: Request) -> Ran {
-        let cmd = std.sys.argv_command(request.argv)
-        cmd.stdout = .Capture
-        cmd.cwd = request.cwd.clone()
-        cmd.env = request.env.clone()
-        cmd.timeout_ns = request.timeout_s * NS_PER_SECOND
         let cmds: Vec<std.sys.Command> = []
-        cmds.push(move cmd)
-        let results = try { std.sys.run_capture_batch(cmds, 1)? } catch {
-            std.sys.IoError { path, kind } => return Ran { outcome: .CouldNotRun("$path: $kind") }
+        cmds.push(command_of(request))
+        let all = run_commands(cmds, 1)
+        all.pop() ?? Ran { outcome: .CouldNotRun("no result") }
+    }
+
+    fn run_all(requests: Vec<Request>, width: u64) -> Vec<Ran> {
+        let cmds: Vec<std.sys.Command> = []
+        for request in requests { cmds.push(command_of(request)) }
+        run_commands(cmds, width)
+    }
+}
+
+priv fn command_of(request: Request) -> std.sys.Command {
+    let cmd = std.sys.argv_command(request.argv)
+    cmd.stdout = .Capture
+    cmd.cwd = request.cwd.clone()
+    cmd.env = request.env.clone()
+    cmd.timeout_ns = request.timeout_s * NS_PER_SECOND
+    cmd
+}
+
+/// One result for each command, in order, even when the batch itself fails.
+priv fn run_commands(cmds: Vec<std.sys.Command>, width: u64) -> Vec<Ran> needs { std.sys.Process } {
+    let all: Vec<Ran> = []
+    if cmds.is_empty() { return all }
+    let results = try { std.sys.run_capture_batch(cmds, width)? } catch {
+        std.sys.IoError { path, kind } => {
+            for _ in 0..cmds.len() { all.push(Ran { outcome: .CouldNotRun("$path: $kind") }) }
+            return all
         }
-        let .Some(r) = results.get_view(0) else {
-            return Ran { outcome: .CouldNotRun("no result") }
+    }
+    for i in 0..cmds.len() {
+        if results.get_view(i) is .Some(r) {
+            all.push(ran_of(r))
+        } else {
+            all.push(Ran { outcome: .CouldNotRun("no result") })
         }
-        Ran {
-            outcome: outcome_of(r),
-            stdout: r.stdout.clone(),
-            stderr: r.stderr.clone(),
-            duration_ms: r.elapsed_ms,
-        }
+    }
+    all
+}
+
+priv fn ran_of(r: std.sys.BytesOutput) -> Ran {
+    Ran {
+        outcome: outcome_of(r),
+        stdout: r.stdout.clone(),
+        stderr: r.stderr.clone(),
+        duration_ms: r.elapsed_ms,
     }
 }
 

@@ -42,6 +42,8 @@ Action only downloads its prebuilt binary and runs it.
    successfully, changing nothing, if the project is already on it.
 2. Download both compilers (`blood-X.Y.Z-linux-x86_64.tar.gz` or `-linux-arm64`) and check them
    against the release's `SHA256SUMS.txt`. Refuse on a mismatch. Refuse unsafe archive members.
+   Only the `curl` calls overlap (`Runner.run_all`). When one fails, nothing is installed. Checks, unpacking and installing
+   go one compiler after the other. Commands that run project code never overlap: they use `Runner.run`.
 3. Baseline with the old compiler: `blood pkg fetch`, `blood check`, `blood test`. If the fetch failed
    or a command stopped at loading packages, there is no baseline: later failures are "not judged".
    If the fetch only failed on the ref pins in package.lock, the old compiler's `blood pkg update` and a second fetch
@@ -64,6 +66,8 @@ Action only downloads its prebuilt binary and runs it.
    `needs_work`. The `notes` of `blood rewrite` are advice: grouped by symbol and message, and never a reason for
    `needs_work`. `blocked*`, `skipped*`, `deferred`, a held pin, files left out of the patch, refused dependency
    entries and anything unclear are manual work, and mean `needs_work`. With advice it is never plain `clean`.
+   The PR body shows how long commands took, from `duration_ms`, and links the release notes, built only from parsed versions.
+   Times differ in every run, so a changed time alone is never news: `publish` decides by the commit and the marker, not the text.
 7. The program's last line on stdout is `status: ` and the status. `action.yml` passes on only the words that it lists, as its
    output `status`, and appends `pr_body.md` to the run's page. The workflows skip `publish` for `up_to_date` and `unchanged`;
    without a status it runs. A new status goes in `Status`, `status_word`, `status_text`, `status_of`, `pr_body`, `parse_report` and

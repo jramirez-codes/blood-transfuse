@@ -304,6 +304,34 @@ test "publish: without news a pull request stays as people left it" {
     }
 }
 
+test "publish: another time alone is no news" {
+    for script in ["exit 0", "exit 1"] {
+        provide { PublishTest } {
+            let t = std.r#test.TempDir.with_prefix("publish")?
+            defer std.r#test.TempDir.close_quiet(move t)
+            let b = bench(t.path(), "", PACKAGE)?
+            on(b, "0.0.10", "check", script)?
+            upgraded(b)?
+            assert publish(b)?.starts_with("Opened pull request #7.")
+            let made = newest(b)?
+            let _ = writes(b)
+            let path = "${b.options.out}/report.json"
+            for ms in [0u64, 200000, std.u64.MAX] {
+                let report = parse_report(std.sys.Fs.read_text(path)?)?
+                let before = pr_body(report)
+                let commands: Vec<CommandReport> = []
+                for c in report.commands { commands.push(CommandReport { duration_ms: ms, ..c.clone() }) }
+                report.commands = move commands
+                // The text would be another one, so only the rule for news keeps the old one.
+                assert ms == 0 || pr_body(report) != before
+                std.sys.write_text(path, report_json(report))?
+                assert publish(b)? == "Pull request #7 is up to date already."
+                assert writes(b) == "" && newest(b)? == made
+            }
+        }
+    }
+}
+
 test "publish: another result for the same commit is news" {
     provide { PublishTest } {
         let t = std.r#test.TempDir.with_prefix("publish")?

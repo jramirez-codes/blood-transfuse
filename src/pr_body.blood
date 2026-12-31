@@ -39,6 +39,7 @@ priv fn report_unchanged(report: Report) -> str {
 priv fn report_body(report: Report, blocks: bool, advice: bool) -> str {
     let parts: Vec<str> = []
     parts.push("Upgrades Blood from ${report.from} to ${report.to}.")
+    parts.push(report_links(report))
     let has_verify = false
     for c in report.commands {
         if is_verify(c.command) { has_verify = true }
@@ -62,13 +63,17 @@ priv fn report_body(report: Report, blocks: bool, advice: bool) -> str {
 
     let table = "| | Before | After |\n|---|---|---|"
     for command in ["check", "test"] {
-        let before = report_cell(report, .Before, command)
-        let after = report_cell(report, .After, command)
+        let before = report_timed_cell(report, .Before, command)
+        let after = report_timed_cell(report, .After, command)
         table.push("\n| blood $command | $before | $after |")
     }
     parts.push(move table)
     if has_verify {
         report_verify(mut parts, report, blocks)
+    }
+    let took = report_steps_took(report)
+    if !took.is_empty() {
+        parts.push(move took)
     }
 
     if !report.no_baseline.is_empty() {
@@ -212,6 +217,46 @@ priv fn report_body(report: Report, blocks: bool, advice: bool) -> str {
     std.text.join(parts, "\n\n")
 }
 
+/// Links to what there is to read about the new version. They are built from parsed versions only.
+priv fn report_links(report: Report) -> str {
+    let guide = "[upgrade guide](https://github.com/anomalyco/blood/blob/HEAD/docs/guide/upgrading.md)"
+    let .Some(to) = parse_version(report.to) else { return "Read the $guide." }
+    let text = "Read the [release notes of Blood $to]($RELEASE_PREFIX$to) and the $guide."
+    // The subtraction is only reached with `from < to` and the same minor, so it can't underflow.
+    if parse_version(report.from) is .Some(from) && from < to
+        && !(from.major == to.major && from.minor == to.minor && to.patch - from.patch == 1) {
+        text.push(
+            " Versions between $from and $to have release notes of their own, if there are any: see [all releases](https://github.com/anomalyco/blood/releases).",
+        )
+    }
+    text
+}
+
+/// How long each upgrade step took, or nothing when none ran. The names are our own, not the report's.
+priv fn report_steps_took(report: Report) -> str {
+    let steps: Vec<str> = []
+    for name in ["pkg update", "pkg fetch", "rewrite", "lint --fix"] {
+        for c in report.commands {
+            if c.phase != .Upgrade || c.command != name { continue }
+            if report_time(c) is .Some(time) {
+                steps.push("blood $name $time")
+            }
+            break
+        }
+    }
+    if steps.is_empty() { return "" }
+    "Upgrade steps: ${std.text.join(steps, ", ")}."
+}
+
+/// `report_cell` with the time the command took.
+priv fn report_timed_cell(report: Report, phase: Phase, command: str) -> str {
+    for c in report.commands {
+        if c.phase != phase || c.command != command { continue }
+        return report_timed(c)
+    }
+    "not run"
+}
+
 /// One table cell, in our own words: nothing the command wrote is copied into it.
 priv fn report_cell(report: Report, phase: Phase, command: str) -> str {
     for c in report.commands {
@@ -233,12 +278,54 @@ priv fn report_result(c: CommandReport) -> str {
     "failed (exit $code)"
 }
 
+/// Whole seconds, rounded up because the time helps to choose a timeout. From an hour on, whole minutes.
+priv fn report_duration(ms: u64) -> str {
+    if ms < 1000 { return "under 1 s" }
+    let seconds = ms / 1000
+    if ms % 1000 != 0 { seconds += 1 }
+    if seconds < 60 { return "$seconds s" }
+    if seconds < 3600 {
+        let (min, s) = (seconds / 60, seconds % 60)
+        return if s == 0 { "$min min" } else { "$min min $s s" }
+    }
+    let minutes = seconds / 60
+    if seconds % 60 != 0 { minutes += 1 }
+    if minutes > 6000 { return "over 100 h" }
+    let (h, min) = (minutes / 60, minutes % 60)
+    if min == 0 { "$h h" } else { "$h h $min min" }
+}
+
+/// How long the command took, or nothing when it did not run.
+priv fn report_time(c: CommandReport) -> Option<str> {
+    let result = report_result(c)
+    if result == "not run" || result == "could not run" { return .None }
+    .Some(report_duration(c.duration_ms))
+}
+
+/// How the command ended and how long it took: `passed, 47 s`.
+priv fn report_timed(c: CommandReport) -> str {
+    let result = report_result(c)
+    if report_time(c) is .Some(time) {
+        result.push(", $time")
+    }
+    result
+}
+
+/// `report_timed` with the time in brackets, for a line that lists two runs: `passed (47 s)`.
+priv fn report_bracketed(c: CommandReport) -> str {
+    let result = report_result(c)
+    if report_time(c) is .Some(time) {
+        result.push(" ($time)")
+    }
+    result
+}
+
 /// The project's own commands with how each ended before and after. A line can be given twice, so the
 /// two runs of a command are matched by their place in the order.
 priv fn report_verify(mut parts: Vec<str>, report: Report, blocks: bool) {
     let after: Vec<str> = []
     for c in report.commands {
-        if c.phase == .After && is_verify(c.command) { after.push(report_result(c)) }
+        if c.phase == .After && is_verify(c.command) { after.push(report_bracketed(c)) }
     }
     let entries: Vec<str> = []
     let total: u64 = 0
@@ -248,7 +335,7 @@ priv fn report_verify(mut parts: Vec<str>, report: Report, blocks: bool) {
             let bare = c.command[VERIFY_PREFIX.len()..c.command.len()].clone()
             let line = report_line(bare)
             let then = after.get_cloned(total) ?? "not run"
-            entries.push("$line\n  before: ${report_result(c)}, after: $then")
+            entries.push("$line\n  before: ${report_bracketed(c)}, after: $then")
         }
         total += 1
     }

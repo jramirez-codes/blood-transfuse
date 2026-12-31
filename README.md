@@ -50,8 +50,8 @@ We tried it on eight public projects, going from Blood 0.0.21–0.0.25 to 0.0.26
   two still failed, in part because some packages need powers, which the bot never grants.
 
 So the first pull request will probably be a draft. It shows the checks and tests before and after, the new failures and
-what is left to do by hand. Read all of its changes before you merge, also when everything passes: it knows only what the
-compiler and your tests say.
+what is left to do by hand, and links the release notes and Blood's upgrade guide. Read all of its changes before you merge,
+also when everything passes: it knows only what the compiler and your tests say.
 
 **Advice is not unfinished work.** `blood rewrite` also notes what changed in the new version where your project may use it.
 Most of these notes need no change, so they don't make the pull request a draft. When check and tests pass and there is
@@ -79,7 +79,8 @@ Your project needs a `toolchain:` pin in `package.blood` or `workspace.blood`, s
 When there is a newer Blood version, it pushes the branch `blood-transfuse/upgrade` and opens one pull request, or updates
 the open one. The pull request is a draft while something needs work. The run's page shows the text of the pull request, also when
 there is nothing to publish, and the full results are in its artifacts. As long as
-neither the upgrade, its result nor your default branch changes, it leaves the pull request as you left it.
+neither the upgrade, its result nor your default branch changes, it leaves the pull request as you left it. The times in it are
+then those of the run that wrote it.
 
 **A daily run that would only repeat itself is skipped**: it downloads no compilers and runs none of your code. That is so after
 you closed the pull request to refuse the upgrade, and while it is open and nothing that decides its content has changed: your
@@ -204,6 +205,11 @@ get the time of one command. That is at most 10 times `timeout`, or 150 minutes 
 default: with two of them, set `timeout-minutes: 220`. With a higher `timeout`, also raise `timeout-minutes`: a job that GitHub stops
 leaves no report.
 
+To choose a `timeout`, start from the times in the pull request, or `duration_ms` in `report.json`, and set it to several times
+the longest one. Some runs are listed in neither, and need that room: adding missing dependency entries takes several checks
+and updates, which together must fit in one `timeout`, or the remaining entries are left to do by hand. Renewing a stale
+`package.lock` must fit in one `timeout` together with the first `blood pkg fetch`, whose time is only in `report.json`.
+
 ### Limits
 
 - One project per repository, on github.com, and only from the default branch.
@@ -293,6 +299,7 @@ The project's code and tests run on your machine, without your environment varia
 `blood-transfuse publish [PROJECT_DIR] [--results DIR]` is the second job's command. `blood-transfuse preflight`, with the options
 of an upgrade, is what finds out if a scheduled run can be skipped. See `blood-transfuse --help`.
 
+It downloads the old and the new compiler at the same time. If one download fails, it installs neither.
 A compiler that is already in the `--toolchains` folder is used without checking it again. The project's code runs as the
 same user and could have changed it, so don't keep that folder between projects you don't trust.
 
