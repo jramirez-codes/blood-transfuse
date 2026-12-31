@@ -1,0 +1,292 @@
+namespace transfuse
+
+/// Fails the test on any process.
+layer Runner.NoProcess: Runner needs { Runner } {
+    fn run(request: Request) -> Ran {
+        assert false
+        Runner.run(request)
+    }
+}
+
+/// A machine without gh.
+layer Runner.NoGh: Runner needs { Runner } {
+    fn run(request: Request) -> Ran {
+        if request.argv.get_cloned(0) == .Some("gh") { return Ran { outcome: .CouldNotRun("gh: not found") } }
+        Runner.run(request)
+    }
+}
+
+/// A gh whose list of pull requests isn't JSON.
+layer Runner.OddGh: Runner needs { Runner } {
+    fn run(request: Request) -> Ran {
+        if request.argv.get_cloned(0) != .Some("gh") { return Runner.run(request) }
+        let text = if request.argv.get_cloned(2) == .Some("repos/o/r") { "main\n" } else { "<html>secret</html>" }
+        Ran { outcome: .Exited(0), stdout: std.bytes.of_str(text) }
+    }
+}
+
+/// The variables of a scheduled run, with `value` for the variable `name`.
+priv fn job_env(name: str, value: str) -> std.sys.EnvPatch fails { std.Malformed } {
+    let patch = std.sys.EnvPatch.new()
+    for (key, usual) in JOB_VARIABLES { patch = (move patch).set(key, if key == name { value } else { usual })? }
+    (move patch).set("GITHUB_EVENT_NAME", if name == "GITHUB_EVENT_NAME" { value } else { "schedule" })?
+}
+
+priv fn preflight_with(b: Bench, options: Options, name: str, value: str) -> str needs { Runner, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { std.Malformed } {
+    let patch = job_env(name, value)?
+    provide { std.sys.Env.Overlay(move patch), Runner.FakeGithub(b.dir.clone()) } {
+        preflight_text(run_preflight(options), "out")
+    }
+}
+
+priv fn preflight(b: Bench, options: Options) -> str needs { Runner, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { std.Malformed } {
+    preflight_with(b, options, "", "")?
+}
+
+/// Like a scheduled run's: no `--to`, and results of its own.
+priv fn scheduled(b: Bench) -> Options {
+    Options { project: b.repo.clone(), to: .None, out: "${b.dir}/preflight", ..b.options.clone() }
+}
+
+priv fn full_text(why: str) -> str {
+    "The full run goes ahead: $why\nto: 0.0.10\n"
+}
+
+priv fn news(pulls: Vec<Pull>, tip: str, key: str) -> str {
+    let at: Option<str> = if tip == "" { .None } else { .Some(tip.clone()) }
+    match plan_repeat(pulls, at, Upgrade { from: "0.0.9", to: "0.0.10" }, key) {
+        .News(why) => why.clone(),
+        .Repeats(repeated) => "repeats #${repeated.pull}, closed: ${repeated.closed}",
+    }
+}
+
+test "preflight: only the same run with the same result repeats" {
+    let commit = "0123456789012345678901234567890123456789"
+    let other = "9876543210987654321098765432109876543210"
+    let key = run_key(commit, Upgrade { from: "0.0.9", to: "0.0.10" }, ".", [])
+    let marker = marker_line(Marker { from: "0.0.9", to: "0.0.10", status: "clean", commit: commit.clone() })
+    let body = "text\n\n${key_line(key)}\n$marker"
+    let open = Pull {
+        number: 7,
+        state: "open",
+        merged: false,
+        draft: false,
+        title: "Upgrade Blood from 0.0.9 to 0.0.10",
+        body: body.clone(),
+        head: commit.clone(),
+        base: "main",
+        repo: .Some("o/r"),
+    }
+    assert news([open.clone()], commit, key) == "repeats #7, closed: false"
+    assert news([], commit, key) == "there is no pull request for this upgrade"
+
+    let bare = Pull { body: "text\n\n${key_line(key)}", ..open.clone() }
+    assert news([bare], commit, key) == "pull request #7 does not say which upgrade it is for"
+    for (from, to) in [("0.0.8", "0.0.10"), ("0.0.9", "0.0.11")] {
+        let line = marker_line(Marker { from: from.clone(), to: to.clone(), status: "clean", commit: commit.clone() })
+        let elsewhere = Pull { body: body.replace(marker, line), ..open.clone() }
+        assert news([elsewhere], commit, key) == "pull request #7 is for another upgrade"
+    }
+    let unfinished = Pull { body: body.replace("commit=$commit", "commit=unfinished"), ..open.clone() }
+    assert news([unfinished], commit, key) == "the run for pull request #7 did not finish"
+    assert news([open.clone()], other, key) == "the branch of pull request #7 has moved"
+    assert news([open.clone()], "", key) == "the branch of pull request #7 has moved"
+    let unnamed = Pull { body: marker.clone(), ..open.clone() }
+    assert news([unnamed], commit, key) == "pull request #7 does not name the run it is from"
+    let another = run_key(other, Upgrade { from: "0.0.9", to: "0.0.10" }, ".", [])
+    assert news([open.clone()], commit, another) == "pull request #7 is from a run with another commit or other settings"
+
+    let merged = Pull { state: "closed", merged: true, ..open.clone() }
+    assert news([merged], commit, key) == "there is no pull request for this upgrade"
+    let declined = Pull { state: "closed", ..open.clone() }
+    assert news([declined.clone()], commit, key) == "repeats #7, closed: true"
+    // Deleting the branch asks for a new one.
+    assert news([declined], "", key) == "there is no pull request for this upgrade"
+}
+
+test "preflight: an open pull request for the same run is skipped" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("preflight")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        upgraded(b)?
+        assert publish(b)? == OPENED
+        for version in ["0.0.9", "0.0.10"] { std.sys.Fs.remove("${b.dir}/toolchains/$version/calls")? }
+        // The folder of the first run, so that publish can be asked about these results.
+        let options = Options { out: b.options.out.clone(), ..scheduled(b) }
+        let text = preflight(b, options)?
+        assert text.ends_with("status: unchanged\n")
+        assert calls(b, "0.0.9") == "" && calls(b, "0.0.10") == ""
+        assert std.sys.Fs.read_text("${options.out}/changes.patch")? == ""
+        assert std.sys.Fs.read_text("${options.out}/pr_body.md")?.contains("#7")
+        let report = read_results(options.out)?.report.clone()
+        assert report.status == .Unchanged && report.from == "0.0.9" && report.to == "0.0.10" && report.project == "."
+        assert report.repeated == .Some(Repeated { pull: 7, closed: false })
+        assert publish_with(b, b.repo, "", "")? == "The upgrade was not run again, so there is nothing to publish."
+    }
+}
+
+test "preflight: a draft that needs work and a refused pull request are skipped" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("preflight")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        // Only the plain `check`: a failure that the dependency step can't read leaves the run without a key.
+        on(b, "0.0.10", "check", "[ \"$$*\" != check ] || exit 1")?
+        upgraded(b)?
+        assert publish(b)? == "Opened pull request #7. It needs work, so it is a draft."
+        let options = scheduled(b)
+        assert preflight(b, options)?.ends_with("status: unchanged\n")
+        assert read_results(options.out)?.report.repeated == .Some(Repeated { pull: 7, closed: false })
+
+        close_newest(b, false)?
+        assert preflight(b, options)?.ends_with("status: unchanged\n")
+        assert read_results(options.out)?.report.repeated == .Some(Repeated { pull: 7, closed: true })
+    }
+}
+
+test "preflight: news is not skipped" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("preflight")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        upgraded(b)?
+        assert publish(b)? == OPENED
+        let options = scheduled(b)
+        let other = "pull request #7 is from a run with another commit or other settings"
+
+        let verified = Options { verify: [VerifyCommand { line: "true", words: ["true"] }], ..options.clone() }
+        assert preflight(b, verified)? == full_text(other)
+        let older = Options { from: parse_version("0.0.8"), ..options.clone() }
+        assert preflight(b, older)? == full_text("pull request #7 is for another upgrade")
+
+        let made = newest(b)?
+        let key = find_key(made.body) ?? ""
+        assert key != ""
+        change_newest(b, Pull { body: made.body.replace(key_line(key), ""), ..made.clone() })
+        assert preflight(b, options)? == full_text("pull request #7 does not name the run it is from")
+        change_newest(b, made)
+
+        close_newest(b, true)?
+        assert preflight(b, options)? == full_text("there is no pull request for this upgrade")
+        change_newest(b, made)
+
+        move_main(b, "more")?
+        assert preflight(b, options)? == full_text(other)
+        assert !std.sys.Fs.exists(options.out)?
+    }
+}
+
+test "preflight: without a pull request the full run goes ahead" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("preflight")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        upgraded(b)?
+        assert preflight(b, scheduled(b))? == full_text("there is no pull request for this upgrade")
+    }
+}
+
+test "preflight: a failed lookup skips nothing and keeps the version" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("preflight")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        upgraded(b)?
+        assert publish(b)? == OPENED
+        let options = scheduled(b)
+        let said: Vec<str> = []
+        let patch = job_env("", "")?
+        provide { std.sys.Env.Overlay(move patch), Runner.NoGh } {
+            said.push(preflight_text(run_preflight(options), "out"))
+        }
+        let patch = job_env("", "")?
+        provide { std.sys.Env.Overlay(move patch), Runner.OddGh } {
+            said.push(preflight_text(run_preflight(options), "out"))
+        }
+        std.sys.write_text("${b.dir}/fail", "/pulls?")?
+        std.sys.write_text("${b.dir}/fail_says", "HTTP 403: no access for secret\r\nsecond line")?
+        said.push(preflight(b, options)?)
+        for text in said {
+            assert text.starts_with("The full run goes ahead: could not ")
+            assert text.ends_with("\nto: 0.0.10\n") && text.split("\n").len() == 3
+            assert !text.contains("secret")
+        }
+        assert said[2].contains("HTTP 403")
+        assert !std.sys.Fs.exists(options.out)?
+    }
+}
+
+test "preflight: only a scheduled run looks anything up" {
+    provide { PublishTest } {
+        // No such project, so that looking at it would give another reason.
+        let options = Options { project: "/nonexistent" }
+        let expected = "The full run goes ahead: this is not a scheduled run\n"
+        for event in ["push", "workflow_dispatch", ""] {
+            let patch = job_env("GITHUB_EVENT_NAME", event)?
+            // CI itself has an event, which must not show through.
+            if event == "" { patch = (move patch).unset("GITHUB_EVENT_NAME") }
+            provide { std.sys.Env.Overlay(move patch), Runner.NoProcess } {
+                assert preflight_text(run_preflight(options), "out") == expected
+            }
+        }
+    }
+}
+
+test "preflight: what the run can't tell goes to the full run" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("preflight")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        upgraded(b)?
+        assert publish(b)? == OPENED
+        let options = scheduled(b)
+
+        let branch = preflight_with(b, options, "GITHUB_REF", "refs/heads/other")?
+        assert branch == full_text("this run is not on the default branch main, but on refs/heads/other")
+
+        std.sys.write_text("${b.repo}/app.blood", "namespace other\n")?
+        let dirty = preflight(b, options)?
+        assert dirty.contains("has uncommitted changes") && !dirty.contains("\nto: ")
+        assert dirty.split("\n").len() == 2
+        assert !std.sys.Fs.exists(options.out)?
+    }
+}
+
+test "preflight: a project without a pin needs --from" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("preflight")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", "Package {\n    name: \"app\"\n}\n")?
+        let options = scheduled(b)
+        let text = preflight(b, options)?
+        assert text.contains("pass the version it uses now with --from") && !text.contains("\nto: ")
+        assert !std.sys.Fs.exists(options.out)?
+    }
+}
+
+test "preflight: a version that is not older has nothing to compare" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("preflight")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "", PACKAGE)?
+        let newer = Options { from: parse_version("0.0.11"), ..scheduled(b) }
+        assert preflight(b, newer)? == "The full run goes ahead: the project is on 0.0.11, which is newer than 0.0.10\n"
+        let same = Options { from: parse_version("0.0.10"), ..scheduled(b) }
+        assert preflight(b, same)? == full_text("the project is up to date, on 0.0.10")
+        assert !std.sys.Fs.exists(same.out)?
+    }
+}
+
+test "preflight: a project in a subfolder is skipped" {
+    provide { PublishTest } {
+        let t = std.r#test.TempDir.with_prefix("preflight")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let b = bench(t.path(), "my/app", PACKAGE)?
+        upgraded(b)?
+        assert publish_from(b, "my/app")? == OPENED
+        let options = Options { project: "${b.repo}/my/app", ..scheduled(b) }
+        assert preflight(b, options)?.ends_with("status: unchanged\n")
+        assert read_results(options.out)?.report.project == "my/app"
+    }
+}
