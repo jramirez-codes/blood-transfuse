@@ -11,7 +11,15 @@ pub enum Preflight {
 /// Finds out if a run with these options would only repeat what was already published or refused, and then
 /// writes the results that say so. It never fails: without an answer, the full run goes ahead.
 pub fn run_preflight(options: Options) -> Preflight needs { Runner, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
-    .Full { why: "not built yet", to: .None }
+    let to: Option<str> = .None
+    let found = try { preflight_in(options, mut to)? } catch {
+        UsageError { message } => Preflight.Full { why: message.clone(), to: to.clone() }
+        EngineError { message } => Preflight.Full { why: message.clone(), to: to.clone() }
+    }
+    match found {
+        .Full { why, to } => .Full { why: one_line(shorten(why, 1000)), to: to.clone() },
+        .Skip(report) => .Skip { report: report.clone() },
+    }
 }
 
 /// What the command prints. The last line is for `action.yml`.
@@ -22,6 +30,99 @@ pub fn preflight_text(found: Preflight, out: str) -> str {
             let text = "The full run goes ahead: $why\n"
             if to is .Some(version) { text.push("to: $version\n") }
             text
+        }
+    }
+}
+
+/// What the bot's pull requests say about a run.
+pub enum RepeatPlan {
+    Repeats { repeated: Repeated }
+    News { why: str }
+}
+
+/// Whether a run with `key` would only repeat an upgrade. `pulls` and `tip` are as for `plan_pull`.
+pub fn plan_repeat(pulls: Vec<Pull>, tip: Option<str>, upgrade: Upgrade, key: str) -> RepeatPlan {
+    match plan_pull(pulls, tip, upgrade) {
+        .Declined(number) => .Repeats { repeated: Repeated { pull: number, closed: true } },
+        .Create => .News { why: "there is no pull request for this upgrade" },
+        .Update(pull) => {
+            let name = "pull request #${pull.number}"
+            let .Some(marker) = find_marker(pull.body) else {
+                return .News { why: "$name does not say which upgrade it is for" }
+            }
+            if marker.from != upgrade.from || marker.to != upgrade.to {
+                return .News { why: "$name is for another upgrade" }
+            }
+            if !gh_is_sha(marker.commit) { return .News { why: "the run for $name did not finish" } }
+            if tip != .Some(marker.commit.clone()) { return .News { why: "the branch of $name has moved" } }
+            let .Some(found) = find_key(pull.body) else {
+                return .News { why: "$name does not name the run it is from" }
+            }
+            if found != key { return .News { why: "$name is from a run with another commit or other settings" } }
+            .Repeats { repeated: Repeated { pull: pull.number, closed: false } }
+        }
+    }
+}
+
+/// `to` gets the target as soon as it is known to be usable, so that a later failure keeps it.
+priv fn preflight_in(options: Options, mut to: Option<str>) -> Preflight needs { Runner, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { UsageError, EngineError } {
+    // Someone who starts a run by hand wants it done.
+    if std.sys.Env.var("GITHUB_EVENT_NAME") != .Some("schedule") {
+        return .Full { why: "this is not a scheduled run", to: .None }
+    }
+    let job = read_job("preflight")?
+    let checkout = find_checkout(absolute(options.project)?)?
+    refuse_dirty(checkout)?
+    let work = make_work_dir()?
+    defer remove_work_dir(work)
+    // Only what is committed counts.
+    let commit = take_base(checkout, std.path.join(work, "base"), git_env())?
+    let copy = std.path.join(work, "copy")
+    copy_base(commit, copy)?
+    let folder = if checkout.prefix == "" { copy.clone() } else { std.path.join(copy, checkout.prefix) }
+
+    let from = starting_version(options.from, read_pin(folder)?)?
+    let target = if options.to is .Some(version) { version.clone() } else { latest_release(work)? }
+    // Passed on with `--to`, an older version would make the upgrade fail instead of saying `up_to_date`.
+    if from > target {
+        return .Full { why: "the project is on $from, which is newer than $target", to: .None }
+    }
+    to = .Some("$target")
+    if from == target {
+        return .Full { why: "the project is up to date, on $from", to: to.clone() }
+    }
+
+    let home = std.path.join(work, "gh")
+    make_dir(home)?
+    let github = Github { repo: job.repo.clone(), token: job.token.clone(), home: move home }
+    let base = read_default_branch(github)?
+    if base == BOT_BRANCH {
+        return .Full { why: "the default branch is the bot's own branch $BOT_BRANCH", to: to.clone() }
+    }
+    if job.ref != "refs/heads/$base" {
+        return .Full { why: "this run is not on the default branch $base, but on ${job.ref}", to: to.clone() }
+    }
+    let pulls = read_pulls(github, BOT_BRANCH, base)?
+    let branch = read_bot_branch(github, BOT_BRANCH, commit.commit)?
+    let tip: Option<str> = if branch is .Some(b) { .Some(b.sha.clone()) } else { .None }
+
+    let upgrade = Upgrade { from: "$from", to: "$target" }
+    let project = if checkout.prefix == "" { "." } else { checkout.prefix.clone() }
+    let key = run_key(commit.commit, upgrade, project, options.verify)
+    match plan_repeat(pulls, tip, upgrade, key) {
+        .News(why) => .Full { why: why.clone(), to: to.clone() },
+        .Repeats(repeated) => {
+            let out = find_out(absolute(options.out)?, checkout.root)?
+            clear_out(out)?
+            let report = Report {
+                status: .Unchanged,
+                from: "$from",
+                to: "$target",
+                project: project.clone(),
+                repeated: .Some(repeated),
+            }
+            write_results(out, [], report)?
+            .Skip { report: move report }
         }
     }
 }
