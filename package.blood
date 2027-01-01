@@ -3,6 +3,6 @@ Package {
     version: "0.4.0"
     entry: "transfuse.main"
     caps: [.Fs, .Process, .Env, .Stdio, .Clock]
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
     deps: [Dep { name: "tar", source: .Blood }, Dep { name: "semver", source: .Blood }]
 }
