@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/jramirez-codes/blood-transfuse/actions/workflows/ci.yml"><img src="https://github.com/jramirez-codes/blood-transfuse/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/written_in-Blood_0.0.28-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="Written in Blood 0.0.28"></a>
+  <a href="https://blood-lang.org"><img src="https://img.shields.io/badge/written_in-Blood_0.0.30-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="Written in Blood 0.0.30"></a>
   <a href="https://hol.org/registry/blood-lang/awesome-blood-transfuse/trust?utm_source=hol_marketplace&amp;utm_medium=blood_badge&amp;utm_campaign=blood&amp;utm_content=awesome-blood-transfuse&amp;utm_term=awesome_blood"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fblood%2Fawesome-blood-transfuse" alt="HOL Blood scan"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square&labelColor=0a0a0a" alt="MIT license"></a>
 </p>
