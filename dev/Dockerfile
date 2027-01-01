@@ -1,8 +1,8 @@
 FROM ubuntu:24.04
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends clang lld git ca-certificates curl tar gzip libc6-dev >/dev/null
-ARG BLOOD_VERSION=0.0.28
-ARG BLOOD_SHA256_X86_64=6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
-ARG BLOOD_SHA256_ARM64=657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
+ARG BLOOD_VERSION=0.0.30
+ARG BLOOD_SHA256_X86_64=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
+ARG BLOOD_SHA256_ARM64=db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387
 RUN case "$(dpkg --print-architecture)" in \
       amd64) arch=x86_64; sum=${BLOOD_SHA256_X86_64} ;; \
       arm64) arch=arm64; sum=${BLOOD_SHA256_ARM64} ;; \
